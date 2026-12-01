@@ -1,0 +1,4 @@
+factor,group1,group2,meandiff,p-adj,lower,upper,reject
+batch,16,32,0.1641,0.2034,-0.0621,0.3904,False
+batch,16,64,-0.0757,0.7103,-0.302,0.1506,False
+batch,32,64,-0.2399,0.0348,-0.4662,-0.0136,True
