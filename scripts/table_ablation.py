@@ -1,4 +1,4 @@
-"""scripts/table_ablation.py — 論文表 13、圖 12（4.4 節消融分析）
+"""scripts/table_ablation.py — 論文表 13、圖 12（5.4 節消融分析）
 
 用法
     python scripts/table_ablation.py results/case3_desk_fan/ablation_B10000_runs.csv
@@ -16,7 +16,7 @@ import pandas as pd
 
 from stats_common import fmt_p, friedman_p, holm, paper_style, style_axes, wilcoxon_p
 
-FAIL_F = 371.0          # 失敗門檻（論文 4.4 節）
+FAIL_F = 371.0          # 失敗門檻（論文 5.4 節）
 BKS_F = 373.78992       # 案例 3 之 BKS（論文表 6：373.7899）
 REF = "GA_DDQN"
 GROUPS = {

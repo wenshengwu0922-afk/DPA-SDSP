@@ -1,4 +1,4 @@
-"""scripts/table_comparison.py — 論文表 10–12（4.3 節方法比較）
+"""scripts/table_comparison.py — 論文表 10–12（5.3 節方法比較）
 
 用法
     python scripts/table_comparison.py results/case3_desk_fan [--budgets 10000 20000 40000]

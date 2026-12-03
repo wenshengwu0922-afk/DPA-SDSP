@@ -1,9 +1,9 @@
-"""scripts/table_problem_analysis.py — 論文表 14、表 15、圖 13（4.5 節問題特性分析）
+"""scripts/table_problem_analysis.py — 論文表 14、表 15、圖 13（5.5 節問題特性分析）
 
 用法
     python scripts/table_problem_analysis.py results/case3_desk_fan/problem_analysis_B20000_runs.csv
 
-每個情境取 10 次求解中規劃目標值（PlanF）最高者為該情境之最佳解（論文 4.5 節）。
+每個情境取 10 次求解中規劃目標值（PlanF）最高者為該情境之最佳解（論文 5.5 節）。
   表 14  完整模型與「忽略損傷傳遞」之預測利潤、實際利潤 f（以完整模型評估）、k、V、C、V̄、B̄ 及差異
   表 15  r₃ 變動（w = 0.15）與 w 變動（r₃ = 0.60）兩個切面
   圖 13  36 個 (r₃, w) 組合之 k⋆ 與 F 熱力圖（粗框為基準設定）
@@ -83,7 +83,7 @@ def main():
     for s in ax.spines.values(): s.set_visible(False)
     bi, bj = list(F.index).index(r3b), list(F.columns).index(wb)
     ax.add_patch(plt.Rectangle((bj - 0.5, bi - 0.5), 1, 1, fill=False, edgecolor="black", linewidth=1.8))
-    ax.set_xlabel("Unit disassembly cost $w$", fontsize=12); ax.set_ylabel("Residue recovery ratio $r_3$", fontsize=12)
+    ax.set_xlabel("Unit disassembly cost $w$", fontsize=12); ax.set_ylabel("Recycling value ratio $r_3$", fontsize=12)
     cb = fig.colorbar(im, ax=ax); cb.outline.set_visible(False)
     fig.savefig(pre + "_heatmap.png", dpi=1000, facecolor="white", bbox_inches="tight")
     fig.savefig(pre + "_heatmap.pdf", facecolor="white", bbox_inches="tight")

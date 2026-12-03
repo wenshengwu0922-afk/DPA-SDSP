@@ -1,4 +1,4 @@
-"""scripts/table_tuning.py — 論文 4.2 節參數調整之確認階段、表 7／表 8
+"""scripts/table_tuning.py — 論文 5.2 節參數調整之確認階段、表 8
 
 用法
     python scripts/table_tuning.py results/case3_desk_fan/tuning [--budget 10000]
@@ -9,7 +9,7 @@
     * Friedman 檢定（seed 為區組，5 組參數為處理）
     * Friedman p < 0.05 時，平均值最高者與其餘 4 組做 Wilcoxon 符號等級檢定（雙尾、依 seed 配對），
       以 Holm 法校正；否則 p 值欄記為「—」
-    * 確認階段平均值最高者為選定參數（表 7／表 8）
+    * 確認階段平均值最高者為選定參數（表 8）
 輸出：<資料夾>/tuning_B<E>_tables.md、tuning_B<E>_selected.csv
 """
 import argparse
@@ -68,7 +68,7 @@ def main():
              "ConfirmMean": P[best].mean(), "ConfirmStd": P[best].std(ddof=1), "Friedman_p": p_fr}
         sel.append(s)
 
-    md += ["## 選定參數（表 7／表 8）", ""]
+    md += ["## 選定參數（表 8）", ""]
     for s in sel:
         ps = ", ".join(f"{k} = {v:g}" for k, v in s.items() if k not in ("Method", "ScreenRank", "ConfirmMean", "ConfirmStd", "Friedman_p"))
         md.append(f"- **{METHOD_LABEL[s['Method']]}**：{ps}（篩選第 {s['ScreenRank']} 名；確認平均 {s['ConfirmMean']:.3f}）")

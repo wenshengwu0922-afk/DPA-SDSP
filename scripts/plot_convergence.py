@@ -4,7 +4,7 @@
     python scripts/plot_convergence.py results/case2_ceiling_fan --budget 2000      # 圖 10
     python scripts/plot_convergence.py results/case3_desk_fan    --budget 40000     # 圖 11
 
-收斂曲線為各評估次數（NFE）下，30 次執行之歷史最佳目標值的平均（論文 4.3 節）。
+收斂曲線為各評估次數（NFE）下，30 次執行之歷史最佳目標值的平均（論文 5.3 節）。
 讀取 convergence_curve/formal_B<E_max>_<方法>_convergence.csv（每次評估一列）。
 輸出：<資料夾>/convergence_B<E_max>.png（1000 dpi）、.pdf 與 _mean.csv
 """

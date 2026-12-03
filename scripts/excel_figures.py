@@ -40,9 +40,9 @@ from stats_common import METHOD_LABEL, METHOD_ORDER
 FONT = "Times New Roman"
 W_CM = 15.0                                   # 圖寬（cm）；高 = 寬 / 1.618
 PT = 12700                                    # 1 pt = 12700 EMU
-STYLE = {  # 方法配色與線型（論文圖表規範）；線寬為細線版（pt）
-    "GA_DDQN": ("1F5AA6", "solid", 1.25), "QL_PSO": ("D55E00", "dash", 0.9), "QL_GA": ("009E73", "dashDot", 0.9),
-    "DMACO": ("E69F00", "sysDot", 1.1), "MBO_QL": ("CC79A7", "lgDashDotDot", 0.9)}
+STYLE = {  # 方法配色（論文圖表規範）；收斂曲線一律細實線（虛線在密集階梯曲線上會呈顆粒狀）
+    "GA_DDQN": ("1F5AA6", "solid", 1.0), "QL_PSO": ("D55E00", "solid", 0.75), "QL_GA": ("009E73", "solid", 0.75),
+    "DMACO": ("E69F00", "solid", 0.75), "MBO_QL": ("CC79A7", "solid", 0.75)}
 LABEL_STYLE = {METHOD_LABEL[k]: v for k, v in STYLE.items()}
 AXIS_W = 0.75                                 # 軸線、外框線寬（pt）
 
@@ -50,10 +50,36 @@ VARIANTS = [("GA_DDQN", "GA+DDQN"), ("NO_STATE", "No state"), ("RANDOM_50", "Ran
             ("ONLY_A1", "A1 only"), ("GA_ONLY", "GA only"), ("DROP_S3", "Drop s3"), ("DROP_S1", "Drop s1"),
             ("DROP_S2", "Drop s2")]
 BKS_F = 373.78992
+FAIL_F = 371.0
 BAND = (368.0, 371.0)                         # 圖 12 灰色空白區間（所有執行皆未落入；上緣 371 = 失敗門檻）
 
 
 # ---------------------------------------------------------------- 圖表格式工具
+
+def _text_pt(text, size):
+    """以 Liberation Serif（與 Times New Roman 等寬）量測文字寬度（pt）。"""
+    from PIL import ImageFont
+    try:
+        f = ImageFont.truetype("LiberationSerif-Regular.ttf", 100)
+    except OSError:
+        f = ImageFont.truetype("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", 100)
+    return f.getlength(str(text)) * size / 100.0
+
+
+def _patch_nowrap(path):
+    """openpyxl 把 wrap="none" 當成未設定而不寫出；存檔後補上，讓 Word/Excel 不把資料標籤折行。"""
+    import re, shutil, tempfile, zipfile
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx").name
+    with zipfile.ZipFile(path) as zi, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zo:
+        for it in zi.infolist():
+            data = zi.read(it.filename)
+            if it.filename.startswith("xl/charts/chart"):
+                txt = data.decode("utf-8")
+                txt = re.sub(r'<a:bodyPr((?:(?!wrap=)[^>])*?)vert="horz"', r'<a:bodyPr\1vert="horz" wrap="none"', txt)
+                data = txt.encode("utf-8")
+            zo.writestr(it, data)
+    shutil.move(tmp, path)
+
 def _cp(size, bold=False, italic=False, color="000000"):
     from openpyxl.drawing.colors import ColorChoice
     return CharacterProperties(latin=DFont(typeface=FONT), cs=DFont(typeface=FONT), sz=int(size * 100), b=bold, i=italic,
@@ -68,6 +94,18 @@ def _rich(size):
 def _title(text, size=12):
     cp = _cp(size)
     para = Paragraph(pPr=ParagraphProperties(defRPr=cp), r=[RegularTextRun(rPr=cp, t=text)])
+    return Title(tx=Text(rich=RichText(p=[para])), overlay=False)
+
+
+def _title_parts(parts, size=12):
+    """parts: [(text, style)]，style 含 'i'（斜體）、'sub'（下標）。"""
+    runs = []
+    for t, st in parts:
+        cp = _cp(size, italic="i" in st)
+        if "sub" in st:
+            cp.baseline = -25000
+        runs.append(RegularTextRun(rPr=cp, t=t))
+    para = Paragraph(pPr=ParagraphProperties(defRPr=_cp(size)), r=runs)
     return Title(tx=Text(rich=RichText(p=[para])), overlay=False)
 
 
@@ -179,6 +217,10 @@ def _conv_chart(ws):
         s.graphicalProperties = GraphicalProperties(ln=_line(col, lw, None if dash == "solid" else dash, smooth_join=True))
         ch.series.append(s)
     _frame(ch)
+    ch.plot_area.layout = Layout(manualLayout=ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge",
+                                                           x=0.12, y=0.05, w=0.84, h=0.74))
+    ch.legend.layout = Layout(manualLayout=ManualLayout(xMode="edge", yMode="edge",            # 圖例固定於圖框內上方
+                                                        x=0.16, y=0.07, w=0.76, h=0.075))
     _axis(ch.x_axis, "Number of function evaluations (NFE)", 0, budget, "#,##0", budget / 4)
     _axis(ch.y_axis, "Mean best objective value", ymin, ymax, "0" if ystep >= 1 else "0.0", ystep)
     ws._charts = []
@@ -222,82 +264,178 @@ def ablation(wb, runs: Path):
     _abl_chart(ws)
 
 
-def _band_rows(ny):
+def _band_rows(ny, lo=-0.6, hi=None):
     """灰色區塊：密集水平線段（各段以空列分隔，不相連，邊界即 BAND）。"""
     rows = []
-    for yv in np.arange(-0.6, ny + 1.2 + 1e-9, 0.02):
+    hi = ny + 1.2 if hi is None else hi
+    for yv in np.arange(lo, hi + 1e-9, 0.02):
         rows += [(BAND[0], float(yv)), (BAND[1], float(yv)), None]
     return rows
 
 
 def _abl_chart(ws):
-    """依工作表資料（A–I 欄：Run、BKS、Band、Label）建立消融分布圖。"""
+    """圖 12（仿論文 matplotlib 版）：失敗（F < 371）橘色 ×、371 ≤ F < BKS 藍色空心圓、達 BKS 綠色星號；
+    灰色空白區間、F = 371 虛線、BKS 實線、組件組／狀態組分隔線與右側組名。資料由 A–D 欄之點重新分類。"""
     from openpyxl.chart.series import SeriesLabel
-
-    def count(col):
-        return sum(1 for r in ws.iter_rows(min_row=3, min_col=col, max_col=col, values_only=True) if r[0] is not None)
-
-    n_run, n_bks, n_lab = count(1), count(3), count(7)
-    ny = n_lab
-    band = _band_rows(ny)                                                 # 重寫灰色區塊資料（E、F 欄）
-    for r in range(3, ws.max_row + 1):
-        ws.cell(row=r, column=5).value = ws.cell(row=r, column=6).value = None
-    for i, b in enumerate(band):
-        if b is not None:
-            ws.cell(row=3 + i, column=5, value=b[0])
-            ws.cell(row=3 + i, column=6, value=b[1])
-    n_band = len(band)
-    xmin = float(ws.cell(row=3, column=7).value)
-    xmin, xmax, xstep = _nice(xmin, 375.0)
-    inside = [r[0] for r in ws.iter_rows(min_row=3, min_col=1, max_col=1, values_only=True)
-              if r[0] is not None and BAND[0] < r[0] < BAND[1]]
+    from openpyxl.chart.label import DataLabel
+    from openpyxl.chart.text import RichTextProperties
+    # 狀態組以「保留之狀態特徵」標示：移除 s1 → s₂, s₃；移除 s2 → s₁, s₃；移除 s3 → s₁, s₂
+    S1, S2, S3 = "s₂, s₃", "s₁, s₃", "s₁, s₂"
+    RENAME = {"Drop s3": S3, "Drop s1": S1, "Drop s2": S2, "w/o s3": S3, "w/o s1": S1, "w/o s2": S2,
+              "w/o s₃": S3, "w/o s₁": S1, "w/o s₂": S2, "No stagnation": S3, "No extra removal": S1, "No stop-point gap": S2,
+              "Random 50%": "Random selection", "GA only": "GA backbone"}
+    def col(c):
+        return [r for r in ws.iter_rows(min_row=3, min_col=c, max_col=c + 1, values_only=True) if r[0] is not None]
+    hdr = {ws.cell(row=2, column=c).value: c for c in range(1, 60) if ws.cell(row=2, column=c).value}
+    if "Fail_F" in hdr:                                                  # 已重建過之版面
+        pts = col(hdr["Fail_F"]) + col(hdr["Mid_F"]) + col(hdr["BKS_F"])
+        lc0 = hdr["Label_F"]
+    else:                                                                # 原始版面（Run、BKS、Band、Label）
+        pts = col(1) + col(3)
+        lc0 = 7
+    labels = [(r[0], r[1], r[2]) for r in ws.iter_rows(min_row=3, min_col=lc0, max_col=lc0 + 2, values_only=True) if r[0] is not None]
+    labels = [(x, y, RENAME.get(str(n), str(n))) for x, y, n in labels]
+    ny = len(labels)
+    # 由上而下之列順序；點依所屬列（四捨五入之 y）一起移動
+    TOP = ["GA+DDQN", "No state", "Random selection", "A2 only", "A1 only", "GA backbone", S3, S2, S1]
+    names = [n for _, _, n in labels]
+    if sorted(names) == sorted(TOP):
+        newrow = {int(round(y)): ny - 1 - TOP.index(n) for _, y, n in labels}
+        pts = [(x, y + newrow[int(round(y))] - int(round(y))) for x, y in pts]
+        labels = sorted([(x, ny - 1 - TOP.index(n), n) for x, _, n in labels], key=lambda t: t[1])
+    fail = [p for p in pts if p[0] < FAIL_F]
+    mid = [p for p in pts if FAIL_F <= p[0] < BKS_F]
+    bks = [p for p in pts if p[0] >= BKS_F]
+    # 全部元素（框線、刻度、刻度標籤、變體名稱、組名、圖例）都畫在繪圖區內，避免 Excel 自動移動標籤
+    # 版面以「點」計算：文字寬度實測後乘安全係數，使 Excel / Word 的字型差異或些微縮放都不會讓文字擠進框內
+    X0, X1 = 344.0, 376.0               # 框線範圍（資料最小約 346）
+    y0, y1 = -0.5, ny - 0.5
+    W_PT, H_PT = W_CM / 2.54 * 72, W_CM / 1.45 / 2.54 * 72
+    SAFE = 1.25
+    name_w = max(_text_pt(str(n), 11) for _, _, n in labels)
+    GAP_PT = 5.0                                       # 變體名稱與框線間距
+    LEFT_PT = GAP_PT + SAFE * name_w + 6.0
+    RIGHT_PT = 5.0 + SAFE * 13.0 + 6.0                 # 直書組名
+    TOP_PT = 17.0                                      # 框上方放「F = 371」
+    T_TICK, T_TITLE, T_LG1, T_LG2, BOT_PT = 3.0, 33.0, 57.0, 73.0, 86.0   # 框下緣往下的點數（文字中心）
+    R = (X1 - X0) / (1 - (LEFT_PT + RIGHT_PT) / W_PT)
+    ppu = W_PT / R
+    XL, XR = X0 - LEFT_PT / ppu, X1 + RIGHT_PT / ppu
+    S = (y1 - y0) / (1 - (TOP_PT + BOT_PT) / H_PT)
+    upu = H_PT / S
+    YB, YT = y0 - BOT_PT / upu, y1 + TOP_PT / upu
+    yd = lambda pt: y0 - pt / upu                      # 框下緣往下 pt 點
+    XN = X0 - GAP_PT / ppu                             # 變體名稱錨點
+    XG = X1 + 5.0 / ppu                                # 組名錨點
+    n_state = sum(1 for _, _, n in labels if str(n) in (S1, S2, S3))
+    ysep = n_state - 0.5
+    inside = [x for x, _ in pts if BAND[0] < x < BAND[1]]
     if inside:
         print(f"  WARNING: {len(inside)} run(s) inside the gray band {BAND}: {sorted(round(x, 3) for x in inside)}")
+    for r in range(2, ws.max_row + 1):
+        for c in range(1, 60):
+            ws.cell(row=r, column=c).value = None
+    ticks = []
+    TICKS = list(range(int(-(-X0 // 5) * 5), int(X1) + 1, 5))
+    for t in TICKS:
+        ticks += [(t, y0), (t, y0 + 4.0 / upu), None]
+    band_lbl = f"No runs ({BAND[0]:.1f}–{BAND[1]:.1f})"
+    LY1, LY2 = yd(T_LG1), yd(T_LG2)     # 圖例兩列
+    LXA, LXB = X0 + 0.06 * (X1 - X0), X0 + 0.54 * (X1 - X0)   # 圖例兩欄
+    groups = [("Band", _band_rows(ny, y0 + 0.02, y1 - 0.02)), ("Frame", [(X0, y0), (X1, y0), (X1, y1), (X0, y1), (X0, y0)]),
+              ("Ticks", ticks), ("F371", [(FAIL_F, y0), (FAIL_F, y1)]), ("F371lbl", [(FAIL_F, y1)]),
+              ("BKSline", [(BKS_F, y0), (BKS_F, y1 - 18.0 / upu), (BKS_F, y1)]), ("Sep", [(X0, ysep), (X1, ysep)]),
+              ("Fail", fail), ("Mid", mid), ("BKS", bks),
+              ("TickLbl", [(t, yd(T_TICK)) for t in TICKS]),
+              ("Title", [((X0 + X1) / 2, yd(T_TITLE))]),
+              ("LgFail", [(LXA, LY1)]), ("LgMid", [(LXA, LY2)]), ("LgBKS", [(LXB, LY1)]),
+              ("LgBand", [(LXB - 0.55, LY2), (LXB + 0.55, LY2)]),
+              ("Names", [(XN, y) for _, y, _ in labels]),
+              ("Groups", [(XG, (ysep + y1) / 2), (XG, (y0 + ysep) / 2)])]
+    refs = {}
+    for g, (name, arr) in enumerate(groups):
+        cx = 1 + 2 * g
+        ws.cell(row=2, column=cx, value=name + "_F"); ws.cell(row=2, column=cx + 1, value=name + "_y")
+        for i, p_ in enumerate(arr):
+            if p_ is None:
+                continue
+            ws.cell(row=3 + i, column=cx, value=float(p_[0])); ws.cell(row=3 + i, column=cx + 1, value=float(p_[1]))
+        refs[name] = (cx, len(arr))
+    lc = 1 + 2 * len(groups)
+    ws.cell(row=2, column=lc, value="Label_F"); ws.cell(row=2, column=lc + 1, value="Label_y"); ws.cell(row=2, column=lc + 2, value="Variant")
+    for i, (x, y, n) in enumerate(labels):
+        ws.cell(row=3 + i, column=lc, value=XN); ws.cell(row=3 + i, column=lc + 1, value=y); ws.cell(row=3 + i, column=lc + 2, value=n)
 
-    def ser(cx, cy, n, title, r0=3):
-        s = Series(Reference(ws, min_col=cy, min_row=r0, max_row=r0 + n - 1), Reference(ws, min_col=cx, min_row=r0, max_row=r0 + n - 1))
-        s.tx = SeriesLabel(v=title)
-        return s
-
-    ch = ScatterChart()
-    ch.scatterStyle = "lineMarker"
-    s_band = ser(5, 6, n_band, f"No runs ({BAND[0]:g}–{BAND[1]:g})")
-    s_band.marker = Marker(symbol="none")
-    s_band.smooth = False                                                 # 不平滑，避免曲線外溢出 367–371
-    s_band.graphicalProperties = GraphicalProperties(ln=_line("D9D9D9", 1.0, smooth_join=True))   # 線段重疊即成實心區塊
-    s_run = ser(1, 2, n_run, "Run")
-    s_run.marker = Marker(symbol="circle", size=3)
-    s_run.marker.graphicalProperties = GraphicalProperties(solidFill="1F5AA6", ln=LineProperties(noFill=True))
-    s_run.graphicalProperties = GraphicalProperties(ln=LineProperties(noFill=True))
-    s_run.smooth = False
-    s_bks = ser(3, 4, n_bks, "Reached BKS")
-    s_bks.marker = Marker(symbol="star", size=5)
-    s_bks.marker.graphicalProperties = GraphicalProperties(solidFill="D55E00", ln=_line("D55E00", 0.5))
-    s_bks.graphicalProperties = GraphicalProperties(ln=LineProperties(noFill=True))
-    s_bks.smooth = False
-    ch.series += [s_band, s_run, s_bks]
-    for i in range(n_lab):                                                # y 軸變體名稱：以資料標籤顯示
-        s = ser(7, 8, 1, str(ws.cell(row=3 + i, column=9).value), r0=3 + i)
-        s.marker = Marker(symbol="none")
-        s.graphicalProperties = GraphicalProperties(ln=LineProperties(noFill=True))
-        s.dLbls = DataLabelList(showSerName=True, showVal=False, showLegendKey=False, showCatName=False, dLblPos="l")
-        s.dLbls.txPr = _rich(10)
-        ch.series.append(s)
-        ch.legend.legendEntry.append(LegendEntry(idx=3 + i, delete=True))
-    _frame(ch)
-    _axis(ch.x_axis, "Final objective value F", xmin, xmax, "0", xstep)
-    _axis(ch.y_axis, "", -0.6, ny + 1.2)
-    ch.y_axis.title = None
-    ch.y_axis.number_format = ";;;"                                       # 隱藏數字刻度，以資料標籤顯示變體名稱
-    ch.y_axis.numFmt.sourceLinked = False
-    ch.y_axis.majorTickMark = "none"
-    ch.x_axis.crosses = "min"                                             # x 軸置於底部
-    ch.plot_area.layout = Layout(manualLayout=ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge",
-                                                           x=0.17, y=0.04, w=0.80, h=0.80))
+    def ser(name, title, i0=0, n=None):
+        cx, cnt = refs[name]
+        n = n or (cnt - i0)
+        r0 = 3 + i0
+        s_ = Series(Reference(ws, min_col=cx + 1, min_row=r0, max_row=r0 + n - 1), Reference(ws, min_col=cx, min_row=r0, max_row=r0 + n - 1))
+        s_.tx = SeriesLabel(v=title); s_.smooth = False
+        return s_
+    def no_line(s_):
+        s_.graphicalProperties = GraphicalProperties(ln=LineProperties(noFill=True))
+    def lbl(idx, size=10, pos="r", color="000000", rot=None, italic=False):
+        cp = _cp(size, italic=italic, color=color)
+        rt = RichText(bodyPr=RichTextProperties(rot=rot, vert="horz", wrap="none"),     # wrap=none：Word 不會把文字折行
+                      p=[Paragraph(pPr=ParagraphProperties(defRPr=cp), endParaRPr=cp)])
+        d = DataLabel(idx=idx, showSerName=True, showVal=False, showLegendKey=False, showCatName=False, dLblPos=pos)
+        d.txPr = rt
+        d.spPr = GraphicalProperties(noFill=True, ln=LineProperties(noFill=True))   # 明確無框線、無底色（Word 否則可能畫框）
+        return d
+    def labelled(s_, dls):
+        s_.dLbls = DataLabelList(dLbl=dls, showSerName=False, showVal=False, showLegendKey=False, showCatName=False)
+    def marker(kind):
+        if kind == "fail":
+            m = Marker(symbol="x", size=5); m.graphicalProperties = GraphicalProperties(noFill=True, ln=_line("D55E00", 1.0))
+        elif kind == "mid":
+            m = Marker(symbol="circle", size=5); m.graphicalProperties = GraphicalProperties(noFill=True, ln=_line("1F5AA6", 0.9))
+        else:
+            m = Marker(symbol="star", size=6); m.graphicalProperties = GraphicalProperties(solidFill="009E73", ln=_line("009E73", 1.0))
+        return m
+    ch = ScatterChart(); ch.scatterStyle = "lineMarker"
+    s_ = ser("Band", band_lbl); s_.marker = Marker(symbol="none")
+    s_.graphicalProperties = GraphicalProperties(ln=_line("DDDDDD", 1.0, smooth_join=True)); ch.series.append(s_)
+    s_ = ser("Sep", "sep"); s_.marker = Marker(symbol="none"); s_.graphicalProperties = GraphicalProperties(ln=_line("A6A6A6", 0.9)); ch.series.append(s_)
+    s_ = ser("F371", "F371"); s_.marker = Marker(symbol="none"); s_.graphicalProperties = GraphicalProperties(ln=_line("D55E00", 1.0, "dash")); ch.series.append(s_)
+    s_ = ser("F371lbl", "F = 371"); no_line(s_); s_.marker = Marker(symbol="none"); labelled(s_, [lbl(0, 10, "t", "D55E00", italic=True)]); ch.series.append(s_)
+    s_ = ser("BKSline", "BKS"); s_.marker = Marker(symbol="none"); s_.graphicalProperties = GraphicalProperties(ln=_line("009E73", 1.25))
+    labelled(s_, [lbl(1, 10, "r", "009E73", rot=-5400000)]); ch.series.append(s_)
+    for name, title, kind in (("Fail", "Failure", "fail"), ("Mid", "Mid", "mid"), ("BKS", "BKS reached", "bks")):
+        s_ = ser(name, title); no_line(s_); s_.marker = marker(kind); ch.series.append(s_)
+    s_ = ser("Frame", "frame"); s_.marker = Marker(symbol="none"); s_.graphicalProperties = GraphicalProperties(ln=_line("000000", AXIS_W)); ch.series.append(s_)
+    s_ = ser("Ticks", "ticks"); s_.marker = Marker(symbol="none"); s_.graphicalProperties = GraphicalProperties(ln=_line("000000", AXIS_W)); ch.series.append(s_)
+    for i, t in enumerate(TICKS):                    # 刻度標籤
+        s_ = ser("TickLbl", str(t), i0=i, n=1); no_line(s_); s_.marker = Marker(symbol="none")
+        labelled(s_, [lbl(0, 11, "b")]); ch.series.append(s_)
+    s_ = ser("Title", "Final profit 𝐹"); no_line(s_); s_.marker = Marker(symbol="none"); labelled(s_, [lbl(0, 12, "ctr")]); ch.series.append(s_)
+    for name, title, kind in (("LgFail", "Failure (F < 371)", "fail"), ("LgMid", "371 ≤ F < BKS", "mid"), ("LgBKS", "BKS reached", "bks")):
+        s_ = ser(name, title); no_line(s_); s_.marker = marker(kind); labelled(s_, [lbl(0, 10, "r")]); ch.series.append(s_)
+    s_ = ser("LgBand", band_lbl); s_.marker = Marker(symbol="none")
+    s_.graphicalProperties = GraphicalProperties(ln=LineProperties(solidFill="DDDDDD", w=int(9 * PT), cap="flat"))
+    labelled(s_, [lbl(1, 10, "r")]); ch.series.append(s_)
+    for i, (_, _, n) in enumerate(labels):                                # 變體名稱
+        s_ = ser("Names", str(n), i0=i, n=1); no_line(s_); s_.marker = Marker(symbol="none")
+        labelled(s_, [lbl(0, 11, "l")]); ch.series.append(s_)
+    for i, g in enumerate(("Component", "State")):                       # 組名（直書）
+        s_ = ser("Groups", g, i0=i, n=1); no_line(s_); s_.marker = Marker(symbol="none")
+        labelled(s_, [lbl(0, 11, "r", "595959", rot=5400000)]); ch.series.append(s_)
+    ch.legend = None
+    ch.style = None
+    ch.width, ch.height = W_CM, W_CM / 1.45
+    ch.graphical_properties = GraphicalProperties(ln=LineProperties(noFill=True))
+    ch.plot_area.spPr = GraphicalProperties(ln=LineProperties(noFill=True))
+    for ax, lo, hi in ((ch.x_axis, XL, XR), (ch.y_axis, YB, YT)):
+        ax.delete = False; ax.title = None
+        ax.majorGridlines = None; ax.majorTickMark = "none"; ax.minorTickMark = "none"; ax.tickLblPos = "none"
+        ax.number_format = ";;;"; ax.numFmt.sourceLinked = False
+        ax.scaling.min = lo; ax.scaling.max = hi
+        ax.spPr = GraphicalProperties(ln=LineProperties(noFill=True))
+    ch.plot_area.layout = Layout(manualLayout=ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge", x=0.0, y=0.0, w=1.0, h=1.0))
     ws._charts = []
-    ws.add_chart(ch, "K3")
-    _print_area(ws, "K2:U22")
-    print(f"{ws.title}: {ny} variants, {n_run + n_bks} runs ({n_bks} reached BKS)")
+    ws.add_chart(ch, "BZ3")
+    _print_area(ws, "BZ2:CJ25")
+    print(f"{ws.title}: {ny} variants, fail {len(fail)}, mid {len(mid)}, BKS {len(bks)}")
 
 
 # ---------------------------------------------------------------- 圖 13：熱力圖（儲存格著色）
@@ -325,7 +463,7 @@ def heatmap(wb, runs: Path):
     r3b, wb_ = round(float(base.r3), 2), round(float(base.w), 5)
     fmin, fmax = float(F.min().min()), float(F.max().max())
     ws = wb.create_sheet("Fig13_heatmap")
-    ws["A1"] = "圖 13　殘體回收比例與單位拆卸成本之最佳終止點 k⋆ 與目標值 F（案例 3；粗框為基準設定）"
+    ws["A1"] = "圖 13　材料回收價值比例與單位時間拆卸成本之最佳終止點 k⋆ 與目標值 F（案例 3；粗框為基準設定）"
     thin = Side(style="thin", color="FFFFFF")
     thick = Side(style="medium", color="000000")
     f_cell = Font(name=FONT, size=9.5, color="000000")
@@ -351,7 +489,7 @@ def heatmap(wb, runs: Path):
             c.border = Border(left=thick if isb else thin, right=thick if isb else thin,
                               top=thick if isb else thin, bottom=thick if isb else thin)
     r = 5 + F.shape[0]
-    ws.cell(row=r, column=3, value="Unit disassembly cost w（欄）；Residue recovery ratio r3（列）").font = f_axis
+    ws.cell(row=r, column=3, value="Unit disassembly cost w（欄）；Recycling value ratio r3（列）").font = f_axis
     # 色條
     ws.cell(row=3, column=4 + F.shape[1], value="F").font = f_axis
     for i in range(F.shape[0]):
@@ -359,26 +497,134 @@ def heatmap(wb, runs: Path):
         c = ws.cell(row=4 + i, column=4 + F.shape[1], value=f"{fmin + t * (fmax - fmin):.1f}")
         c.font, c.fill = f_cell, PatternFill("solid", fgColor=_coolwarm(t))
         c.alignment = Alignment(horizontal="center", vertical="center")
-    _print_area(ws, f"A1:{chr(ord('D') + F.shape[1])}{r}")
+    _heat_chart(ws)
     print(f"Fig13_heatmap: {F.shape[0]} x {F.shape[1]}, base r3 = {r3b}, w = {wb_:g}")
+
+
+# ---------------------------------------------------------------- 圖 13：熱力圖（Excel 原生圖表，由儲存格表格建立）
+def _heat_chart(ws):
+    """以工作表 B3:I9 之表格（含底色）建立熱力圖圖表：每格為一段粗線（顏色＝底色），資料標籤顯示 k⋆ 與 F。"""
+    from openpyxl.chart.series import SeriesLabel
+    from openpyxl.chart.label import DataLabel
+    ws_vals = [[ws.cell(row=r, column=c) for c in range(3, 9)] for r in range(4, 10)]
+    wlab = [str(ws.cell(row=3, column=c).value) for c in range(3, 9)]
+    rlab = [str(ws.cell(row=r, column=2).value) for r in range(4, 10)]
+    bar = [(str(ws.cell(row=r, column=10).value), ws.cell(row=r, column=10).fill.fgColor.rgb[-6:]) for r in range(4, 10)]
+    nr, nc = len(ws_vals), len(ws_vals[0])
+    UNIT_PT = 31.0                                        # 每列高度（pt）；圖表大小改變時線寬需同步調整
+    DC = 26                                               # 輔助資料放在 Z、AA 欄並隱藏
+    for r in range(1, ws.max_row + 1):
+        for c in range(DC, DC + 2):
+            ws.cell(row=r, column=c).value = None
+    row = [2]
+    def pts(xy):
+        r0 = row[0]
+        for k, (x, y) in enumerate(xy):
+            ws.cell(row=r0 + k, column=DC, value=x); ws.cell(row=r0 + k, column=DC + 1, value=y)
+        row[0] += len(xy)
+        return r0, len(xy)
+    def ser(r0, n, title):
+        s_ = Series(Reference(ws, min_col=DC + 1, min_row=r0, max_row=r0 + n - 1),
+                    Reference(ws, min_col=DC, min_row=r0, max_row=r0 + n - 1))
+        s_.tx = SeriesLabel(v=title); s_.smooth = False
+        return s_
+    def label_only(s_, idx, size=9.5, pos="ctr", bold=False):
+        s_.marker = Marker(symbol="none")
+        dl = DataLabel(idx=idx, showSerName=True, showVal=False, showLegendKey=False, showCatName=False, dLblPos=pos)
+        cp = _cp(size, bold=bold)
+        dl.txPr = RichText(p=[Paragraph(pPr=ParagraphProperties(defRPr=cp), endParaRPr=cp)])
+        s_.dLbls = DataLabelList(dLbl=[dl], showSerName=False, showVal=False, showLegendKey=False, showCatName=False)
+    ch = ScatterChart(); ch.scatterStyle = "lineMarker"
+    base = None
+    for i in range(nr):
+        y = nr - 1 - i
+        for j in range(nc):
+            c = ws_vals[i][j]
+            txt = str(c.value).replace("k* =", "k⋆ =")
+            r0, n = pts([(j + 0.03, y), (j + 0.5, y), (j + 0.97, y)])
+            s_ = ser(r0, n, txt)
+            s_.graphicalProperties = GraphicalProperties(ln=LineProperties(solidFill=c.fill.fgColor.rgb[-6:], w=int(UNIT_PT * 0.94 * PT), cap="flat"))
+            label_only(s_, 1)
+            ch.series.append(s_)
+            if c.border.left.style == "medium":
+                base = (j, y)
+    for j, w in enumerate(wlab):                          # 欄標籤（w）
+        r0, n = pts([(j + 0.5, -0.75)])
+        s_ = ser(r0, n, w); s_.graphicalProperties = GraphicalProperties(ln=LineProperties(noFill=True)); label_only(s_, 0, 11)
+        ch.series.append(s_)
+    for i, r3 in enumerate(rlab):                         # 列標籤（r3）
+        r0, n = pts([(-0.35, nr - 1 - i)])
+        s_ = ser(r0, n, r3); s_.graphicalProperties = GraphicalProperties(ln=LineProperties(noFill=True)); label_only(s_, 0, 11)
+        ch.series.append(s_)
+    # 色條：每格 6 段
+    seg = 6 * (nr - 1)
+    cols = [b[1] for b in bar]                            # 由高到低
+    for k in range(seg + 1):
+        t = k / seg; a = min(int(t * (nr - 1)), nr - 2); u = t * (nr - 1) - a
+        ca, cb = cols[a], cols[a + 1]
+        col = "".join(f"{int(round(int(ca[2*m:2*m+2], 16) * (1 - u) + int(cb[2*m:2*m+2], 16) * u)):02X}" for m in range(3))
+        yk = (nr - 1) - t * (nr - 1)
+        r0, n = pts([(nc + 0.25, yk), (nc + 0.5, yk)])
+        s_ = ser(r0, n, "")
+        s_.marker = Marker(symbol="none")
+        s_.graphicalProperties = GraphicalProperties(ln=LineProperties(solidFill=col, w=int(UNIT_PT / 6 * 1.15 * PT), cap="flat"))
+        ch.series.append(s_)
+    for i, (v, _) in enumerate(bar):
+        r0, n = pts([(nc + 0.55, nr - 1 - i)])
+        s_ = ser(r0, n, v); s_.graphicalProperties = GraphicalProperties(ln=LineProperties(noFill=True)); label_only(s_, 0, 9.5, "r")
+        ch.series.append(s_)
+    if base:                                              # 基準設定粗框
+        j, y = base
+        r0, n = pts([(j, y - 0.5), (j + 1, y - 0.5), (j + 1, y + 0.5), (j, y + 0.5), (j, y - 0.5)])
+        s_ = ser(r0, n, "base"); s_.marker = Marker(symbol="none")
+        s_.graphicalProperties = GraphicalProperties(ln=_line("000000", 1.8))
+        ch.series.append(s_)
+    ch.legend = None
+    ch.style = None
+    ch.visible_cells_only = False                         # 輔助資料欄已隱藏，仍需繪製
+    ws.column_dimensions["Z"].hidden = True
+    ws.column_dimensions["AA"].hidden = True
+    ch.width, ch.height = W_CM, W_CM / 1.618
+    ch.graphical_properties = GraphicalProperties(ln=LineProperties(noFill=True))
+    ch.plot_area.spPr = GraphicalProperties(ln=LineProperties(noFill=True))
+    for ax, title, lo, hi in ((ch.x_axis, [("Unit disassembly cost ", ""), ("w", "i")], -0.8, nc + 1.3),
+                              (ch.y_axis, [("Recycling value ratio ", ""), ("r", "i"), ("3", "sub")], -1.05, nr - 0.5)):
+        ax.delete = False; ax.title = _title_parts(title, 12)
+        ax.majorGridlines = None; ax.majorTickMark = "none"; ax.minorTickMark = "none"
+        ax.number_format = ";;;"; ax.numFmt.sourceLinked = False
+        ax.scaling.min = lo; ax.scaling.max = hi
+        ax.spPr = GraphicalProperties(ln=LineProperties(noFill=True)); ax.txPr = _rich(11)
+    ch.x_axis.crosses = "min"; ch.y_axis.crosses = "min"
+    ch.plot_area.layout = Layout(manualLayout=ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge",
+                                                           x=0.08, y=0.02, w=0.90, h=0.83))
+    ws._charts = []
+    ws.add_chart(ch, "L13")
+    _print_area(ws, "L12:V32")
+    print(f"{ws.title}: chart {nr} x {nc}, base = {base}")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("results", nargs="?", default="results")
     ap.add_argument("--restyle", metavar="XLSX", help="以既有 figures_excel.xlsx 之資料重建圖表（不需 results），輸出 *_restyled.xlsx")
+    ap.add_argument("--sheets", default="Fig10,Fig11,Fig12,Fig13", help="--restyle 時要重建的圖，例如 Fig12,Fig13")
     a = ap.parse_args()
     if a.restyle:
         from openpyxl import load_workbook
         src = Path(a.restyle)
         wb = load_workbook(src)
+        only = tuple(a.sheets.split(","))
         for ws in wb.worksheets:
+            if not ws.title.startswith(only):
+                continue
             if ws.title.startswith(("Fig10", "Fig11")):
                 _conv_chart(ws)
             elif ws.title.startswith("Fig12"):
                 _abl_chart(ws)
+            elif ws.title.startswith("Fig13"):
+                _heat_chart(ws)
         out = src.with_name(src.stem + "_restyled.xlsx")
-        wb.save(out)
+        wb.save(out); _patch_nowrap(out)
         print(f"saved {out}")
         return
     R = Path(a.results)
@@ -392,7 +638,7 @@ def main():
         print("no data found")
         return
     out = R / "figures_excel.xlsx"
-    wb.save(out)
+    wb.save(out); _patch_nowrap(out)
     print(f"saved {out}")
 
 
