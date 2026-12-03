@@ -1,5 +1,5 @@
 // =============================================================================
-//  apps/run_tuning.cpp — 論文 4.2 節：五個方法之參數調整（表 7、表 8）
+//  apps/run_tuning.cpp — 論文 5.2 節：基準方法之參數調整（表 8；亦可對 GA+DDQN 執行，作為補充檢查）
 //
 //  五個方法使用同一套程序：
 //    共同條件  案例 3（電風扇）、E_max = 10,000、族群規模 100
@@ -11,10 +11,11 @@
 //          1b 學習參數：搜尋參數固定於 1a 之第 1 名
 //    階段 2 確認  篩選之前 5 名改以 seeds 2001–2030 各執行一次（不與篩選及其他實驗重疊），
 //                以 scripts/table_tuning.py 做 Friedman 檢定，顯著時以 Wilcoxon 符號等級檢定
-//                （雙尾、Holm 校正）比較平均值最高者與其餘 4 組；平均值最高者為表 7／表 8 之參數。
+//                （雙尾、Holm 校正）比較平均值最高者與其餘 4 組；平均值最高者為選定參數（表 8）。
 //
 //  候選參數（組數）
-//    GA+DDQN  1a  p_c 6 × p_m 7 × n_T 4 × Δ_s 5 = 840（重複解檢查為演算法結構 Step 3，固定啟用）
+//    GA+DDQN  1a  p_c 6 × p_m 7 × n_T 4 × Δ_s 5 = 840（重複解檢查為演算法結構 Step 3，固定啟用；
+//                 results 內之 GA_DDQN_s1a 資料另含重複解檢查關閉之 840 組，由先前版本產生）
 //                 （1a 時學習參數固定於 p_ls = 1、γ = 0.5、α = 10⁻³、ε₀ = 0.5、ε_min = 0.05、h = 100）
 //             1b  p_ls 3 × γ 3 × α 3 × ε₀ 3 × ε_min 3 × h 3 = 729
 //                 （B = 32、M = 20,000、C_syn = 100、n_h = 64、λ_max = 12、η = 0.96 固定）
@@ -31,7 +32,7 @@
 //                               <方法>_<階段>_B<E>_summary.csv  每組參數一列（完成即寫入，中斷後重跑會續接）
 //                               <方法>_<階段>_B<E>_ranked.csv   依平均值排序
 //                               <方法>_confirm_B<E>_runs.csv    階段 2：前 5 名 × 30 seeds
-//          python scripts/table_tuning.py results/<案例>/tuning   產生確認階段之檢定表與表 7／表 8
+//          python scripts/table_tuning.py results/<案例>/tuning   產生確認階段之檢定表與表 8
 // =============================================================================
 #include "../src/gaddqn/ga_ddqn.hpp"
 #include "../src/baselines/qlpso.hpp"
@@ -48,9 +49,9 @@ using namespace dpa;
 namespace fs = std::filesystem;
 
 constexpr int TOP_CONFIRM = 5;
-constexpr double FAIL_F = 371.0;        // 失敗門檻（與消融分析相同，4.4 節）
+constexpr double FAIL_F = 371.0;        // 失敗門檻（與消融分析相同，5.4 節）
 constexpr double BKS_F  = 373.78992;    // 案例 3 之 BKS（表 6：373.7899）
-inline std::vector<unsigned> confirmSeeds() { return exp::seedRange(2001, 30); }   // 4.2 節確認階段
+inline std::vector<unsigned> confirmSeeds() { return exp::seedRange(2001, 30); }   // 5.2 節確認階段
 
 struct Outcome { double F; int kStar; std::size_t conv; };
 
@@ -246,7 +247,7 @@ static Grid<gaddqn::Params> gdStage1a(std::size_t E) {
     for (double pc : {0.5, 0.6, 0.7, 0.8, 0.9, 1.0}) for (double pm : {0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9})
     for (int nT : {2, 3, 4, 5}) for (int ds : {1, 2, 3, 5, 8}) {
         gaddqn::Params p; p.E_max = E;
-        p.p_ls = 1.0; p.gamma = 0.5; p.alpha = 1e-3;                        // 學習參數固定於調參前之預設值
+        p.p_ls = 1.0; p.gamma = 0.5; p.alpha = 1e-3;                        // 學習參數固定於表 7 之值
         p.eps0 = 0.5; p.eps_min = 0.05; p.h = 100.0;
         p.p_c = pc; p.p_m = pm; p.n_T = nT; p.delta_s = ds;
         p.dedupe = true;                                                    // 重複解檢查為演算法結構（Step 3），固定啟用
