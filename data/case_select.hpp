@@ -1,7 +1,7 @@
 #ifndef DPA_CASE_SELECT_HPP
 #define DPA_CASE_SELECT_HPP
 // =============================================================================
-//  data/case_select.hpp — 選擇測試案例（論文 4.1 節、表 6）
+//  data/case_select.hpp — 選擇測試案例（論文 5.1 節、表 6）
 //
 //  編譯時以巨集 DPA_CASE 指定案例（CMake 會為每個案例各建一個執行檔）：
 //      DPA_CASE = 1  案例 1 手電筒          (n = 12, |L| = 11, |𝒪| = 11)
