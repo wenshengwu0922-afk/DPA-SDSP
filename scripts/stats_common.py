@@ -1,13 +1,13 @@
-"""scripts/stats_common.py — 第 5 章共用之統計方法與圖表格式
+"""scripts/stats_common.py — statistical methods and figure style shared by Section 5
 
-統計方法（論文 5.3 節、5.4 節）
-  * Friedman 檢定：各 seed 為區組，方法（或變體）為處理
-  * Friedman 平均排名：依各 seed 之目標值由高至低排名，同分取平均名次
-  * Wilcoxon 符號等級檢定：雙尾、依 seed 配對、zero_method = "wilcox"（差值為 0 者剔除）
-  * Holm 法校正 p 值
-  * p 值三位小數，小於 0.001 寫 <0.001；不以星號標示顯著性
+Statistical methods (Sections 5.3 and 5.4)
+  * Friedman test: seeds are blocks, methods (or variants) are treatments
+  * Friedman mean rank: rank by objective value within each seed (highest = 1), ties get the average rank
+  * Wilcoxon signed-rank test: two-sided, paired by seed, zero_method = "wilcox" (zero differences are dropped)
+  * Holm adjustment of p values
+  * p values with three decimals, values below 0.001 written as <0.001; significance is not marked with asterisks
 
-圖表格式（論文圖 10–13）：STIX 字型、黃金比例、刻度朝內且只在左下、圖例於圖內上方加框。
+Figure style (Figs. 10–13): STIX font, golden ratio, inward ticks on the left and bottom only, framed legend at the top inside the axes.
 """
 import numpy as np
 import pandas as pd
@@ -18,7 +18,7 @@ METHOD_LABEL = {"GA_DDQN": "GA+DDQN", "QL_PSO": "QL-PSO", "QL_GA": "QL-GA", "DMA
 
 
 def friedman_mean_rank(P: pd.DataFrame) -> pd.Series:
-    """P：列 = seed、欄 = 方法；回傳各方法之 Friedman 平均排名（高者排 1）。"""
+    """P: rows = seeds, columns = methods; returns the Friedman mean rank of each method (highest value = rank 1)."""
     return P.rank(axis=1, method="average", ascending=False).mean()
 
 

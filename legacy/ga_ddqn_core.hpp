@@ -1,7 +1,7 @@
 #pragma once
 // ============================================================================
-//  GA + DDQN 核心（desk fan SDSP-DPP）：DDQN、GA、a1–a5、狀態池 S01–S36、runOnce
-//  由 deskfan_state_ablation_v2.cpp 與 deskfan_ga_ddqn_grid.cpp 共用
+//  GA + DDQN core (desk fan SDSP-DPP): DDQN, GA, a1–a5, state pool S01–S36, runOnce
+//  used through ga_ddqn_7s2a_core.hpp by deskfan_tune_7s2a.cpp
 // ============================================================================
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -38,23 +38,23 @@ using namespace std;
 using namespace deskfan;
 using namespace deskfansolver;
 
-// 狀態池 S01–S36：S20、S36 各 nA 個通道（每個 action 一個），其餘各 1 維
-//   nA = 5（a1–a5）→ 網路輸入 44 維（和先前結果完全相同）
-//   nA = 7（a1–a7，a6 表現型重連、a7 隨機子組件後移）→ 網路輸入 48 維
-// 記憶體中的 StateVec 一律開最大 48 維；網路只吃前 stateDim(nA) 維
+// State pool S01–S36: S20 and S36 have nA channels each (one per action), the others 1 dimension each
+//   nA = 5 (a1–a5) -> 44-dimensional network input (identical to the earlier results)
+//   nA = 7 (a1–a7; a6 phenotype relinking, a7 random subassembly deferral) -> 48-dimensional network input
+// StateVec in memory always has the maximum 48 dimensions; the network only uses the first stateDim(nA)
 static constexpr int NUM_STATES      = 36;
-static constexpr int DDQN_ACTION_DIM = 7;                            // action 數上限
-static constexpr int DDQN_STATE_DIM  = 34 + 2 * DDQN_ACTION_DIM;   // 48（緩衝區大小）
+static constexpr int DDQN_ACTION_DIM = 7;                            // maximum number of actions
+static constexpr int DDQN_STATE_DIM  = 34 + 2 * DDQN_ACTION_DIM;   // 48 (buffer size)
 
 inline int stateDim(int nA) { return 34 + 2 * nA; }
 inline int stateWidth(int id, int nA = 5) { return (id == 20 || id == 36) ? nA : 1; }
-inline int stateOffset(int id, int nA = 5) {   // id 為 1-based
+inline int stateOffset(int id, int nA = 5) {   // id is 1-based
     int off = 0;
     for (int k = 1; k < id; ++k) off += stateWidth(k, nA);
     return off;
 }
 
-static mutex gTorchInitMutex;   // torch::manual_seed 是全域的 → 建網路時鎖住
+static mutex gTorchInitMutex;   // torch::manual_seed is global -> lock while building networks
 static mutex gIoMutex;
 
 // ----------------------------------------------------------------------------
@@ -103,7 +103,7 @@ public:
             if (!chosen.insert(t).second) chosen.insert(j);
         }
         vector<size_t> idx(chosen.begin(), chosen.end());
-        sort(idx.begin(), idx.end());                   // 固定順序 → 跨平台可重現
+        sort(idx.begin(), idx.end());                   // fixed order -> reproducible across platforms
         vector<Transition> batch;
         batch.reserve(B);
         for (size_t i : idx) batch.push_back(buffer_[i]);
@@ -114,9 +114,9 @@ private:
     deque<Transition> buffer_;
 };
 
-// 線上輸入標準化（Welford）：各維 (x-μ)/σ，截在 ±5
-// 目的：S02、S06、S16 等特徵原始值域很窄（~0.01），不標準化的話網路幾乎看不到它們，
-//       消融會把「尺度太小」誤判成「沒資訊」。σ≈0 的維度（被 mask 的、常數的）輸出 0。
+// Online input standardization (Welford): (x-μ)/σ per dimension, clipped at ±5
+// Purpose: features such as S02, S06, S16 have very narrow raw ranges (~0.01); without standardization the network hardly sees them,
+//       and an ablation would mistake "too small a scale" for "no information". Dimensions with σ≈0 (masked or constant) output 0.
 struct RunningNorm {
     array<double, DDQN_STATE_DIM> mean{}, m2{};
     double n = 0.0;
@@ -155,7 +155,7 @@ public:
         target_->eval();
     }
 
-    // greedy[i] = 1 表示第 i 個動作由網路 argmax 決定（非 ε 隨機）
+    // greedy[i] = 1 means action i is chosen by the network argmax (not ε-random)
     vector<int> selectActionsBatch(const vector<StateVec>& states, double epsilon,
                                    mt19937& g, vector<char>& greedy)
     {
@@ -220,12 +220,12 @@ public:
         torch::Tensor target_q;
         {
             torch::NoGradGuard no_grad;
-            if (gamma_ > 0.0) {   // Double DQN: online 選 a*，target 評估 a*
+            if (gamma_ > 0.0) {   // Double DQN: online network selects a*, target network evaluates a*
                 const auto next_actions = online_->forward(next_states).argmax(1, true);
                 const auto next_q = target_->forward(next_states).gather(1, next_actions).squeeze(1);
                 target_q = rewards + static_cast<float>(gamma_) * next_q;
             } else {
-                target_q = rewards;   // γ=0：退化成 contextual bandit（對照組用）
+                target_q = rewards;   // γ=0: reduces to a contextual bandit (control setting)
             }
         }
         const auto loss = torch::mse_loss(current_q, target_q);
@@ -260,15 +260,15 @@ private:
 };
 
 // ----------------------------------------------------------------------------
-// GA / 參數
+// GA / parameters
 // ----------------------------------------------------------------------------
 struct Individual {
     vector<int> chromosome;
     DecodedSolution dec;
-    double parentBestF = numeric_limits<double>::quiet_NaN();   // S33 用：較好父代的 F
+    double parentBestF = numeric_limits<double>::quiet_NaN();   // used by S33: F of the better parent
 };
 
-// 已拆集合（前 k* 步）的 bitmask；NP ≤ 64
+// bitmask of the removed set (first k* steps); NP <= 64
 inline uint64_t prefixMask(const DecodedSolution& d) {
     uint64_t m = 0;
     for (int t = 0; t < d.kStar && t < (int)d.seq.size(); ++t) m |= (1ull << (d.seq[t] - 1));
@@ -277,12 +277,12 @@ inline uint64_t prefixMask(const DecodedSolution& d) {
 
 struct Params {
     int pop_size = 100;
-    int max_decode_calls = 40000;   // NFE 預算（和 baseline 相同）
+    int max_decode_calls = 40000;   // NFE budget (same as the baselines)
     double pc = 0.80;
     double pm = 0.30;
-    int tour_k = 2;                 // tournament 大小
-    int n_actions = 5;              // 5 = a1–a5；7 = 再加 a6（向 gbest 已拆集合重連）、a7（隨機子組件後移）
-    int hidden = 64;                // Q 網路兩層隱藏層寬度
+    int tour_k = 2;                 // tournament size
+    int n_actions = 5;              // 5 = a1–a5; 7 = plus a6 (relinking toward the removed set of gbest) and a7 (random subassembly deferral)
+    int hidden = 64;                // width of the two hidden layers of the Q network
 
     int delta_s = 3;
     int delta_M = 5;
@@ -298,44 +298,44 @@ struct Params {
     double learning_rate = 5e-4;
     int target_sync_steps = 100;
 
-    // ε = max(ε_min, ε0 · η^(H·進度))，進度 = 已用 NFE / 預算
-    // H = 100 → 和舊版「100 代、每代 ×0.96」的衰減曲線形狀相同（約 73% 預算時降到 0.05）
+    // ε = max(ε_min, ε0 · η^(H·progress)), progress = NFE used / budget
+    // H = 100 -> same decay shape as the old "100 generations, ×0.96 per generation" (reaches 0.05 at about 73% of the budget)
     double epsilon0 = 1.00;
     double epsilon_min = 0.05;
     double epsilon_eta = 0.96;
     double epsilon_horizon = 100.0;
 
-    double log_prob = 0.05;         // state log 抽樣率（只對 logStates 的 config）
+    double log_prob = 0.05;         // sampling rate of the state log (only for configs with logStates)
 
-    bool   normalize_input = true;  // 網路輸入線上標準化（所有 config 一致）
-    double stop_tol = 0.01;         // S26：F(k) ≥ F(k*)·(1−tol) 視為「差不多好」的停止點
-    double second_peak_band = 0.05; // S27：第二峰高度的比較尺度（F(k*) 的 5%）
-    int    gain_window = 200;       // S36：每個 action 最近幾次的平均改善幅度
+    bool   normalize_input = true;  // online standardization of the network input (same for all configs)
+    double stop_tol = 0.01;         // S26: F(k) >= F(k*)·(1−tol) counts as an "almost as good" stopping point
+    double second_peak_band = 0.05; // S27: comparison scale of the second peak height (5% of F(k*))
+    int    gain_window = 200;       // S36: mean improvement of each action over its most recent uses
 
-    // ---- 預算分配 / 多樣性（預設值 = 原本行為）----
-    double p_ls = 1.0;              // 每個子代進入 DDQN 局部算子步的機率（1 = 全部；越低 → 越多 NFE 給 GA）
-    bool   dedupe = false;          // true：子代與本代已產生的解（已拆集合＋F）重複 → 換成隨機新個體
+    // ---- budget allocation / diversity (defaults = original behavior) ----
+    double p_ls = 1.0;              // probability that an offspring enters the DDQN local operator step (1 = all; lower -> more NFE for the GA)
+    bool   dedupe = false;          // true: an offspring duplicating a solution already generated in this generation (removed set + F) -> replaced by a random new individual
 
-    // ---- 獎勵定義 ----
-    // 0 = 原本：r = (F_cand − F_x)/|F_x|（可為負）＋κ·[新 gbest]
-    // 1 = 截斷：r = max(0, (F_cand − F_x)/|F_x|)＋κ·[新 gbest]
-    //     理由：局部算子步是「改善才接受」，候選解被拒絕時，不論它差 0.1 還是差 20，
-    //     對族群的影響都一樣（只浪費 1 次 NFE）。原本的負獎勵會按「差多少」懲罰，
-    //     等於系統性懲罰高變異的探索型算子（a7），容易在後期把 a7 學掉 → 卡在錯的盆地。
+    // ---- reward definition ----
+    // 0 = original: r = (F_cand − F_x)/|F_x| (may be negative) + κ·[new gbest]
+    // 1 = clipped: r = max(0, (F_cand − F_x)/|F_x|) + κ·[new gbest]
+    //     reason: the local operator step accepts only improvements; when a candidate is rejected, whether it is worse by 0.1 or by 20,
+    //     the effect on the population is the same (only 1 NFE is wasted). The original negative reward penalizes "by how much",
+    //     which systematically penalizes high-variance exploratory operators (a7) and tends to unlearn a7 later -> stuck in the wrong basin.
     int    reward_mode = 0;
 
-    // ---- 到達時間（time-to-target）：gbest 第一次達到門檻時已用的 NFE（只記錄，不影響搜尋）----
-    double target_f1 = 373.0;  // 到達時間門檻（只記錄，不影響搜尋；不進 key）
+    // ---- time-to-target: NFE used when gbest first reaches a threshold (recorded only, does not affect the search) ----
+    double target_f1 = 373.0;  // time-to-target threshold (recorded only, does not affect the search; not part of the key)
     double target_f2 = 373.7;
 
-    string key() const {            // 網格續跑用
+    string key() const {            // used to resume the grid
         ostringstream os;
         os << "pc" << pc << "_pm" << pm << "_tk" << tour_k << "_ds" << delta_s << "_dM" << delta_M
            << "_l" << ell_max << "_k" << kappa << "_ri" << r_invalid << "_g" << gamma << "_lr" << learning_rate
            << "_b" << batch_size << "_rc" << replay_capacity << "_ts" << target_sync_steps << "_h" << hidden
            << "_e0" << epsilon0 << "_em" << epsilon_min << "_eh" << epsilon_horizon
            << "_pls" << p_ls << "_dd" << (int)dedupe;
-        if (n_actions != 5) os << "_na" << n_actions;   // 預設 5 時 key 不變 → 舊網格結果仍可續跑
+        if (n_actions != 5) os << "_na" << n_actions;   // the key is unchanged for the default 5 -> old grid results can still be resumed
         if (reward_mode != 0) os << "_rm" << reward_mode;
         return os.str();
     }
@@ -355,11 +355,11 @@ struct RunResult {
     unsigned seed = 0;
     size_t decode_calls = 0;
     size_t best_found_call = 0;
-    size_t nfe_to_t1 = 0;          // gbest 第一次 ≥ target_f1 時的 NFE（0 = 沒達到）
-    size_t nfe_to_t2 = 0;          // gbest 第一次 ≥ target_f2 時的 NFE（0 = 沒達到）
+    size_t nfe_to_t1 = 0;          // NFE when gbest first >= target_f1 (0 = not reached)
+    size_t nfe_to_t2 = 0;          // NFE when gbest first >= target_f2 (0 = not reached)
     int generations = 0;
-    array<array<long long, DDQN_ACTION_DIM>, 10> act_used{};   // [預算十分位][action]
-    array<array<long long, DDQN_ACTION_DIM>, 10> act_imp{};    // 讓個體變好的次數
+    array<array<long long, DDQN_ACTION_DIM>, 10> act_used{};   // [budget decile][action]
+    array<array<long long, DDQN_ACTION_DIM>, 10> act_imp{};    // number of times the individual improved
 };
 
 inline Individual evaluateChromosome(const vector<int>& chromosome, size_t& calls) {
@@ -375,7 +375,7 @@ int tournamentSelect(const vector<Individual>& pop, mt19937& g, int k = 2) {
     const int a = D(g);
     int b = D(g);
     while (b == a && pop.size() > 1) b = D(g);
-    int best = (pop[a].dec.F >= pop[b].dec.F) ? a : b;   // k = 2 時和原版完全相同
+    int best = (pop[a].dec.F >= pop[b].dec.F) ? a : b;   // identical to the original when k = 2
     for (int t = 2; t < k; ++t) {
         const int c = D(g);
         if (pop[c].dec.F > pop[best].dec.F) best = c;
@@ -419,7 +419,7 @@ void singleInsertionMutation(vector<int>& x, mt19937& g) {
 }
 
 // ----------------------------------------------------------------------------
-// DDQN actions a1–a5（和原版相同）
+// DDQN actions a1–a5 (same as the original)
 // ----------------------------------------------------------------------------
 vector<int> actionLocalSwap(const vector<int>& x, int delta_s, mt19937& g) {
     vector<int> y = x;
@@ -540,12 +540,12 @@ vector<int> actionBoundaryPerturbation(const Individual& x, int ell_max, mt19937
 }
 
 // ----------------------------------------------------------------------------
-// 診斷用：邊際 / 串聯依賴 / 負淨值分支（驗證程式印表用，不作為 action）
-//  邊際 m_i = (val_i − cost_i) − R_i·(1 − Dm_i)·R_RC
-//        ＝ 在 k* 前拆掉的淨收益 − 留在殘體按回收件計價的價值（Dm 取拆卸前的累積破壞）
-//  m_i < 0 → 這個零件在 k* 前拆是虧的。把它排到染色體尾端，decoder 會在不需要時不拆它；
-//  若它擋住後面要拆的零件，decoder 仍會在需要時先拆（可行性由 decoder 保證）。
-//  危害件（Haz=1）必拆，不列入。
+// Diagnostics: marginal value / cascade dependence / negative net-value branches (printed by verification programs, not used as actions)
+//  marginal m_i = (val_i − cost_i) − R_i·(1 − Dm_i)·R_RC
+//        = net gain of removing it before k* − its value when left in the residual product as a recycled part (Dm = accumulated damage before removal)
+//  m_i < 0 -> removing this component before k* loses money. Moving it to the end of the chromosome lets the decoder skip it when not needed;
+//  if it blocks a component that must be removed later, the decoder still removes it first when necessary (feasibility guaranteed by the decoder).
+//  Hazardous components (Haz=1) must be removed and are excluded.
 // ----------------------------------------------------------------------------
 inline vector<pair<int,double>> prefixMargins(const DecodedSolution& D) {
     vector<pair<int,double>> out;
@@ -563,15 +563,15 @@ inline vector<pair<int,double>> prefixMargins(const DecodedSolution& D) {
 inline vector<int> moveToTail(const vector<int>& chr, const vector<char>& sel) {
     vector<int> head, tail;
     head.reserve(chr.size());
-    for (int gne : chr) (sel[gne] ? tail : head).push_back(gne);   // 兩邊都保留原相對順序
+    for (int gne : chr) (sel[gne] ? tail : head).push_back(gne);   // both parts keep the original relative order
     head.insert(head.end(), tail.begin(), tail.end());
     return head;
 }
 
-// ---- 串聯依賴（cascade）：跳過某些零件時，前 k* 步還有哪些零件會拆不到 ----
-// 用 decoder 同一套可行性（freeBody + DB_op）模擬「照原順序拆 prefix，但跳過 skip 集合」；
-// 暫時拆不到的零件先排隊，之後可行了就拆；最後仍拆不到的 = 依賴 skip 集合的零件。
-// 位元遮罩版（和 decodePermutationFast 相同的可行性與 liaison 更新規則），比 State 版快約數十倍
+// ---- Cascade dependence: which components of the first k* steps can no longer be removed when some components are skipped ----
+// Simulates "remove the prefix in the original order but skip the set skip" with the same feasibility rules as the decoder (freeBody + DB_op);
+// components that are temporarily not removable are queued and removed once feasible; those still not removable at the end depend on the skip set.
+// Bitmask version (same feasibility and liaison update rules as decodePermutationFast), tens of times faster than the State version
 inline vector<int> cascadeBlocked(const vector<int>& order, const vector<char>& skip) {
     using namespace fastdec;
     const Tables& T = fastTables();
@@ -609,10 +609,10 @@ inline vector<int> cascadeBlocked(const vector<int>& order, const vector<char>& 
     return pending;
 }
 
-// 負淨值「分支」：把零件 c 連同所有依賴它的零件（拿掉 c 就拆不到的）視為一組，
-// 組淨值 = Σ m_i；< 0 且組內沒有危害件 → 這整組在 k* 前拆是虧的。
-// 單一零件的邊際不夠：很多低價值高成本零件是「通往高價值零件（例如 14）的必經件」，
-// 它們自己 m<0，但整組（含被它擋住的高價值件）是賺的 → 不能後移。
+// Negative net-value "branch": component c together with all components depending on it (not removable without c) forms a group,
+// group net value = Σ m_i; if < 0 and the group contains no hazardous component -> removing the whole group before k* loses money.
+// The marginal value of a single component is not enough: many low-value, high-cost components are "required passages to high-value components (e.g., 14)";
+// their own m < 0, but the whole group (including the high-value components they block) is profitable -> they cannot be deferred.
 struct NegGroup { vector<int> parts; double value = 0.0; };
 
 inline vector<NegGroup> negativeBranches(const DecodedSolution& D, bool greedyAll) {
@@ -638,21 +638,21 @@ inline vector<NegGroup> negativeBranches(const DecodedSolution& D, bool greedyAl
         if (hasHaz) continue;
         for (int q : gp.parts) gp.value += m[q];
         if (gp.value >= 0) continue;
-        if (greedyAll) for (int q : gp.parts) skip[q] = 1;   // a6：接受並累積
+        if (greedyAll) for (int q : gp.parts) skip[q] = 1;   // a6: accept and accumulate
         out.push_back(std::move(gp));
     }
     return out;
 }
 
 // ----------------------------------------------------------------------------
-// a6 / a7：表現型重連（phenotype path relinking）——向 gbest 的「已拆集合」靠攏
-//  D = { i ∈ 前 k* 步已拆(x) ：i 不在 gbest 的已拆集合，且非危害件 }
-//  把 D 移到染色體尾端（其餘零件保持 x 原本的相對順序）→ decoder 自然在更早處停止。
-//  為什麼不用單零件邊際或可行性依賴：本模型的零件價值互相牽動（ND/破壞性釋放、Dm 傳遞），
-//  固定件在不在會影響其他零件能否「非破壞」拆下；解析估算會嚴重失準（驗證程式已證實）。
-//  以族群中實際評估過的 gbest 作為「哪些零件不該拆」的證據，只花 1 次解碼。
-//  a6：D 整批後移（一次跳到 gbest 的停止點區域）
-//  （a7 見下方：隨機子組件後移，負責探索）
+// a6 / a7: phenotype path relinking — move toward the "removed set" of gbest
+//  D = { i removed in the first k* steps of x : i not in the removed set of gbest and not hazardous }
+//  Move D to the end of the chromosome (the other components keep the relative order of x) -> the decoder naturally stops earlier.
+//  Why not use single-component marginal values or feasibility dependence: component values interact in this model (ND/destructive release, Dm propagation);
+//  whether a fixing component is present affects whether other components can be removed non-destructively; analytical estimates are badly off (confirmed by the verification program).
+//  The gbest actually evaluated in the population serves as evidence of "which components should not be removed", at the cost of only 1 decoding.
+//  a6: defer D as a block (jumps to the stopping-point region of gbest at once)
+//  (a7 below: random subassembly deferral, responsible for exploration)
 // ----------------------------------------------------------------------------
 inline vector<char> relinkSet(const Individual& x, const Individual* gb) {
     vector<char> sel(NP + 1, 0);
@@ -671,10 +671,10 @@ vector<int> actionRelinkAll(const Individual& x, const Individual* gb, int delta
     return moveToTail(x.chromosome, sel);
 }
 
-// a7：隨機子組件後移（探索停止集合，不依賴 gbest）
-//  從 k* 前的某個非危害零件出發，沿 liaison 在「k* 前已拆的非危害零件」中做隨機 BFS，
-//  收集 L 個相連零件（L ~ U[2, 12]），整組移到染色體尾端 → 嘗試「這一整組子組件不拆」的停止集合。
-//  和 a6 互補：a6 只能把個體帶到 gbest 已經找到的區域；a7 負責找新的區域（例如從 k*≈46 跳到 k*≈39 或 29）。
+// a7: random subassembly deferral (explores stopping sets, independent of gbest)
+//  Start from a non-hazardous component before k* and perform a random BFS along liaisons among the "non-hazardous components removed before k*",
+//  collecting L connected components (L ~ U[2, 12]) and moving the group to the end of the chromosome -> tries a stopping set where "this whole subassembly is not removed".
+//  Complements a6: a6 can only bring individuals to regions gbest has already found; a7 searches new regions (e.g., jumping from k*≈46 to k*≈39 or 29).
 vector<int> actionClusterDefer(const Individual& x, int delta_s, mt19937& g) {
     if (!x.dec.valid) return actionLocalSwap(x.chromosome, delta_s, g);
     vector<char> inP(NP + 1, 0);
@@ -728,8 +728,8 @@ vector<int> applyAction(const Individual& x, int action, const Params& p, mt1993
 }
 
 // ----------------------------------------------------------------------------
-// S01–S36 狀態池與問題導向分組
-// 網路輸入固定 44 維，未啟用的狀態補 0 → 所有 config 網路結構相同
+// State pool S01–S36 and problem-oriented groups
+// The network input is fixed at 44 dimensions; inactive states are filled with 0 -> all configs share the same network structure
 // ----------------------------------------------------------------------------
 using GroupMask = array<bool, NUM_STATES>;
 
@@ -750,20 +750,20 @@ static const array<string, NUM_STATES> STATE_NAME = {
 };
 
 struct StateGroup {
-    string tag;          // config 名稱用
-    string title;        // 論文敘述用
+    string tag;          // used in the config name
+    string title;        // used in the paper description
     vector<int> ids;     // 1-based state id
-    bool problemAware;   // true = 由 SDSP-DPP 模型量推導；false = 一般搜尋統計
+    bool problemAware;   // true = derived from SDSP-DPP model quantities; false = generic search statistics
 };
 
-// 分組依據：每個狀態是由模型中哪個機制算出來的
-//   HZ 危害/拓撲/解碼 : k_min（危害件必拆約束）、可行集 Ω、liaison、decoder 對優先序的覆寫
-//   DM 破壞傳遞      : Dm 傳遞、破壞性釋放 β、破壞來源集中度、破壞發生時點
-//   VR 回收價值      : RU/RM/RC 價值層級、價值流失集中度、拆序與價值的一致性、成本/價值
-//   SP 停止點 k*      : F(k) 掃描曲線（邊際、平坦度、第二峰）、族群 k* 分布、與 gbest 的 k* 差
-//   PH 表現型多樣性   : 以「已拆集合」（decoder 輸出）量距離與重複（通用概念，經 decoder 計算）
-//   SD 搜尋動態（通用）
-//   OF 算子回饋（通用）: a1–a5 成功率、平均改善幅度、中性移動率
+// Grouping criterion: the model mechanism from which each state is computed
+//   HZ hazard/topology/decoding : k_min (mandatory removal of hazardous components), feasible set Ω, liaisons, decoder overriding of the priority order
+//   DM damage propagation      : Dm propagation, destructive release β, concentration of damage sources, timing of damage
+//   VR recovery value          : RU/RM/RC value tiers, concentration of value loss, consistency between removal order and value, cost/value
+//   SP stopping point k*       : F(k) scan curve (margin, flatness, second peak), population k* distribution, k* difference from gbest
+//   PH phenotype diversity     : distance and duplication measured on the "removed set" (decoder output) (generic concept computed through the decoder)
+//   SD search dynamics (generic)
+//   OF operator feedback (generic): success rates of a1–a5, mean improvement, neutral move rate
 static const vector<StateGroup> GROUPS = {
     {"HZ", "Hazard, topology & decoding",  {10, 11, 14, 15, 29},        true },
     {"DM", "Damage propagation",           {12, 13, 21, 22},            true },
@@ -778,7 +778,7 @@ inline double clip01(double x) { return (std::max)(0.0, (std::min)(1.0, x)); }
 
 struct OperatorHistory {
     array<uint64_t, DDQN_ACTION_DIM> used{}, improved{};
-    array<deque<double>, DDQN_ACTION_DIM> gains;   // 最近 W 次的相對改善（未改善記 0）
+    array<deque<double>, DDQN_ACTION_DIM> gains;   // relative improvements of the most recent W uses (0 if not improved)
     int window = 200;
 
     array<float, DDQN_ACTION_DIM> rates() const {
@@ -787,7 +787,7 @@ struct OperatorHistory {
             r[a] = static_cast<float>((improved[a] + 1.0) / (used[a] + 2.0));   // Beta(1,1)
         return r;
     }
-    // S36：各 action 最近 W 次平均改善幅度，除以五者最大值 → [0,1]（DE-DDQN 的 average-improvement 特徵）
+    // S36: mean improvement of each action over its most recent W uses, divided by the maximum of the five -> [0,1] (average-improvement feature of DE-DDQN)
     array<float, DDQN_ACTION_DIM> meanGains() const {
         array<double, DDQN_ACTION_DIM> m{};
         double mx = 0.0;
@@ -811,7 +811,7 @@ struct OperatorHistory {
 struct PopStats {
     double meanF = 0, stdF = 0, meanK = 0, stdK = 0;
     double maxF = 0, minF = 0;
-    vector<pair<uint64_t, double>> pheno;   // (已拆集合 mask, F)
+    vector<pair<uint64_t, double>> pheno;   // (removed-set mask, F)
     double uniqueness = 1.0;                // S31
 };
 
@@ -835,7 +835,7 @@ PopStats calcPopStats(const vector<Individual>& pop) {
         s.stdF = sqrt(qf / (pop.size() - 1));
         s.stdK = sqrt(qk / (pop.size() - 1));
     }
-    // 表現型唯一比例：(已拆集合, F) 相同視為同一個解
+    // proportion of unique phenotypes: (removed set, F) identical counts as the same solution
     auto ph = s.pheno;
     sort(ph.begin(), ph.end());
     int uniq = 0;
@@ -850,12 +850,12 @@ struct StateContext {
     const PopStats* popStats = nullptr;
     const Individual* globalBest = nullptr;
     double globalBestF = 0.0;
-    double bestLookback = 0.0;   // 約 10 代前的 gbest
-    double progress = 0.0;       // 已用 NFE / 預算
-    double stagnation = 0.0;     // 距上次 gbest 改善所用 NFE / 預算
-    double neutralRate = 0.0;    // 上一代局部算子步中 ΔF=0 的比例
+    double bestLookback = 0.0;   // gbest about 10 generations ago
+    double progress = 0.0;       // NFE used / budget
+    double stagnation = 0.0;     // NFE since the last gbest improvement / budget
+    double neutralRate = 0.0;    // proportion of ΔF=0 in the local operator steps of the previous generation
     const OperatorHistory* opHist = nullptr;
-    const vector<int>* actMap = nullptr;   // 網路輸出第 j 個 → 實際 action id（0-based）；nullptr = 恆等
+    const vector<int>* actMap = nullptr;   // j-th network output -> actual action id (0-based); nullptr = identity
     const Params* prm = nullptr;
 };
 
@@ -923,7 +923,7 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
     const PopStats* ps = ctx.popStats;
     const double popRange = ps ? (ps->maxF - ps->minF) : 0.0;
 
-    // ===== 原 S01–S20 =====
+    // ===== original S01–S20 =====
     if (on(1)) {
         const double Vi = idealNonHazardRUValue();
         put(1, (Vi - actualNonHazardRecoveryValue(D)) / (Vi + xi));
@@ -999,9 +999,9 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
         for (int a = 0; a < nA; ++a) s[stateOffset(20, nA) + a] = q[ctx.actMap ? (*ctx.actMap)[a] : a];
     }
 
-    // ===== 新增 S21–S36 =====
-    // S21 破壞來源集中度：前 k* 步中，單一零件造成的 Dm 增量佔總增量的比例
-    //     高 → 破壞主要由一個零件引起，a3（把破壞源往後移）有明確目標
+    // ===== added S21–S36 =====
+    // S21 concentration of damage sources: share of the total Dm increase in the first k* steps caused by a single component
+    //     high -> damage is caused mainly by one component; a3 (moving the damage source later) has a clear target
     if (on(21)) {
         double mx = 0.0, sum = 0.0;
         for (int t = 1; t <= K; ++t) {
@@ -1010,8 +1010,8 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
         }
         put(21, sum > xi ? mx / sum : 0.0);
     }
-    // S22 破壞早發指數：Σ_t ΔDm(t)·(1−(t−1)/k*) / Σ_t ΔDm(t)
-    //     高 → 破壞集中在序列前段，後面拆的零件都承受到 → 價值流失被放大
+    // S22 early-damage index: Σ_t ΔDm(t)·(1−(t−1)/k*) / Σ_t ΔDm(t)
+    //     high -> damage concentrates early in the sequence; components removed later all suffer it -> value loss is amplified
     if (on(22)) {
         double w = 0.0, sum = 0.0;
         for (int t = 1; t <= K; ++t) {
@@ -1023,8 +1023,8 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
         }
         put(22, sum > xi ? w / sum : 0.0);
     }
-    // S23 價值流失集中度：max valueErosionScore / Σ valueErosionScore（前 k* 步非危害件）
-    //     高 → 有單一高價值零件被破壞拖累，a4（把它往前移）有明確目標
+    // S23 concentration of value loss: max valueErosionScore / Σ valueErosionScore (non-hazardous components of the first k* steps)
+    //     high -> a single high-value component is dragged down by damage; a4 (moving it earlier) has a clear target
     if (on(23)) {
         double mx = 0.0, sum = 0.0;
         for (int t = 1; t <= K; ++t) {
@@ -1035,10 +1035,10 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
         }
         put(23, sum > xi ? mx / sum : 0.0);
     }
-    // S24 拆序—價值一致性：前 k* 步非危害件，拆卸步序與零件價值 R 的 Spearman ρ
-    //     映射為 (1−ρ)/2 → 1 = 高價值件都先拆（先拆 = 少受破壞累積）
+    // S24 order-value consistency: Spearman ρ between removal step and component value R for the non-hazardous components of the first k* steps
+    //     mapped to (1−ρ)/2 -> 1 = high-value components are removed first (removed earlier = less accumulated damage)
     if (on(24)) {
-        vector<pair<double,double>> tv;   // (步序, R)
+        vector<pair<double,double>> tv;   // (step, R)
         for (int t = 1; t <= K; ++t) {
             const int i = D.seq[t-1];
             if (PART[i-1].Haz == 0) tv.push_back({(double)t, PART[i-1].R});
@@ -1050,7 +1050,7 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
                 vector<size_t> id(n); iota(id.begin(), id.end(), 0);
                 sort(id.begin(), id.end(), [&](size_t p, size_t q) { return a[p] < a[q]; });
                 vector<double> r(n);
-                for (size_t i = 0; i < n;) {           // 同值取平均名次
+                for (size_t i = 0; i < n;) {           // ties get the average rank
                     size_t j = i;
                     while (j + 1 < n && a[id[j+1]] == a[id[i]]) ++j;
                     for (size_t k = i; k <= j; ++k) r[id[k]] = 0.5 * (i + j);
@@ -1071,13 +1071,13 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
         }
         put(24, v);
     }
-    // S25 成本/價值比：前 k* 步 Σcost / Σval → 拆卸的經濟效率
+    // S25 cost/value ratio: Σcost / Σval of the first k* steps -> economic efficiency of disassembly
     if (on(25)) {
         double c = 0, v = 0;
         for (int t = 1; t <= K; ++t) { c += D.cost[t-1]; v += D.val[t-1]; }
         put(25, v > xi ? c / v : 1.0);
     }
-    // S26–S27 停止曲線形狀（掃 F(k), k = k_min..NP）
+    // S26–S27 shape of the stopping curve (scan F(k), k = k_min..NP)
     if ((on(26) || on(27)) && D.valid) {
         const double tol = ctx.prm ? ctx.prm->stop_tol : 0.01;
         const double band = ctx.prm ? ctx.prm->second_peak_band : 0.05;
@@ -1089,15 +1089,15 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
             if (fk >= D.F - tol * fabs(D.F)) ++nearCnt;
             if (abs(k - K) >= 3) second = (std::max)(second, fk);
         }
-        // S26 停止點模糊度：「和 k* 差不多好」的 k 所佔比例 → 高 = 曲線平坦，停哪都差不多
+        // S26 stopping-point ambiguity: share of k that are "almost as good as k*" -> high = flat curve, stopping anywhere is similar
         if (on(26)) put(26, total > 0 ? (double)(nearCnt - 1) / (std::max)(1, total - 1) : 0.0);
-        // S27 第二峰高度：離 k* ≥3 步的最佳 F(k) 有多接近 F(k*) → 高 = 存在競爭的停止點，a5 有機會跳過去
+        // S27 second peak height: how close the best F(k) at least 3 steps from k* is to F(k*) -> high = a competing stopping point exists, a5 may jump to it
         if (on(27)) put(27, isfinite(second) ? 1.0 - (D.F - second) / (band * fabs(D.F) + xi) : 0.0);
     }
-    // S28 與 gbest 的停止點差：0.5 + (k*_x − k*_gbest)/(2·NP) → <0.5 停太早、>0.5 停太晚
+    // S28 stopping-point difference from gbest: 0.5 + (k*_x − k*_gbest)/(2·NP) -> <0.5 stops too early, >0.5 stops too late
     if (on(28) && ctx.globalBest) put(28, 0.5 + (double)(K - ctx.globalBest->dec.kStar) / (2.0 * NP));
-    // S29 decoder 覆寫強度：前 k* 步，「拆卸先後」與「染色體優先序先後」相反的配對比例
-    //     高 → 可行性限制大量改寫了優先序，小幅擾動 (a1/a2) 多半是中性移動
+    // S29 decoder override strength: share of pairs in the first k* steps whose removal order is opposite to their chromosome priority order
+    //     high -> feasibility constraints heavily rewrite the priority order; small perturbations (a1/a2) are mostly neutral moves
     if (on(29) && K >= 2) {
         const auto pos = chromosomePositions(x.chromosome);
         long long inv = 0;
@@ -1106,31 +1106,31 @@ StateVec buildState(const Individual& x, const StateContext& ctx, const GroupMas
                 if (pos[D.seq[t]] > pos[D.seq[u]]) ++inv;
         put(29, (double)inv / (0.5 * K * (K - 1)));
     }
-    // S30 表現型距離：1 − Jaccard(已拆集合_x, 已拆集合_gbest)
-    //     和 S08（染色體 Hamming）互補：多個染色體會解碼成同一個解，表現型距離才是真距離
+    // S30 phenotype distance: 1 − Jaccard(removed set_x, removed set_gbest)
+    //     complements S08 (chromosome Hamming): many chromosomes decode to the same solution, so the phenotype distance is the true distance
     const uint64_t mx = prefixMask(D);
     if (on(30) && ctx.globalBest) {
         const uint64_t mg = prefixMask(ctx.globalBest->dec);
         const int uni = std::popcount(mx | mg);
         put(30, uni > 0 ? 1.0 - (double)std::popcount(mx & mg) / uni : 0.0);
     }
-    // S31 族群表現型唯一比例（族群層級）
+    // S31 proportion of unique phenotypes in the population (population level)
     if (on(31) && ps) put(31, ps->uniqueness);
-    // S32 重複解旗標：這個子代的（已拆集合, F）已在族群中出現 → 1（對應 DRLH 的 unseen 旗標）
+    // S32 duplicate flag: this offspring's (removed set, F) already appears in the population -> 1 (corresponds to the unseen flag of DRLH)
     if (on(32) && ps) {
         bool dup = false;
         for (const auto& z : ps->pheno)
             if (z.first == mx && fabs(z.second - D.F) <= 1e-9) { dup = true; break; }
         put(32, dup ? 1.0 : 0.0);
     }
-    // S33 交配增益：0.5 + 0.5·tanh((F_child − F_較好父代)/族群 F 全距)
+    // S33 crossover gain: 0.5 + 0.5·tanh((F_child − F_better parent)/population F range)
     if (on(33) && !std::isnan(x.parentBestF))
         put(33, 0.5 + 0.5 * tanh((D.F - x.parentBestF) / (popRange + xi)));
-    // S34 族群內正規化適應值 (F − F_min)/(F_max − F_min)（DE-DDQN 的 feature 1）
+    // S34 normalized fitness within the population (F − F_min)/(F_max − F_min) (feature 1 of DE-DDQN)
     if (on(34) && ps) put(34, popRange > xi ? (D.F - ps->minF) / popRange : 1.0);
-    // S35 中性移動率（族群層級）：上一代局部算子步 ΔF = 0 的比例（適應值地景的 neutrality）
+    // S35 neutral move rate (population level): share of ΔF = 0 in the local operator steps of the previous generation (neutrality of the fitness landscape)
     if (on(35)) put(35, ctx.neutralRate);
-    // S36 各 action 平均改善幅度（5 通道）
+    // S36 mean improvement of each action (5 channels)
     if (on(36) && ctx.opHist) {
         const auto q = ctx.opHist->meanGains();
         for (int a = 0; a < nA; ++a) s[stateOffset(36, nA) + a] = q[ctx.actMap ? (*ctx.actMap)[a] : a];
@@ -1145,13 +1145,13 @@ struct AblationConfig {
     string name;
     GroupMask mask{};
     Control ctrl = Control::DDQN;
-    double gammaOverride = -1.0;   // <0 → 用 Params::gamma
+    double gammaOverride = -1.0;   // <0 -> use Params::gamma
     bool logStates = false;
-    int nActions = -1;             // <0 → 用 Params::n_actions；5 或 7
-    vector<int> actions;           // 動作集遮罩（1-based，例如 {1,2,4,5,6,7}）；空 = 前 n_actions 個
-    bool hasParams = false;        // true → 這個 config 用自己的 Params（確認實驗：各自用網格選出的參數）
+    int nActions = -1;             // <0 -> use Params::n_actions; 5 or 7
+    vector<int> actions;           // action set mask (1-based, e.g., {1,2,4,5,6,7}); empty = the first n_actions
+    bool hasParams = false;        // true -> this config uses its own Params (confirmation experiment: each with the parameters selected by its grid)
     Params params;
-    vector<double> randWeights;    // RANDOM_OP 用：各動作（依 actions 順序）的抽選權重；空 = 均勻
+    vector<double> randWeights;    // for RANDOM_OP: sampling weights of the actions (in the order of actions); empty = uniform
     int  stateSet = 0;             // 0 = 7s2a s1..s7 packing; 1 = v5 compact set [REL, S28, S05]
     bool useRel = false;           // v5: include REL (A1 applicability) in the input
     bool ruleRel = false;          // RANDOM_OP override: A2 iff REL == 0, else A1 (hand-crafted rule)
@@ -1174,12 +1174,12 @@ vector<int> parseIds(const string& s) {   // "S01,S12,13" → {1,12,13}
         tok.erase(remove_if(tok.begin(), tok.end(), [](char c){ return c=='S'||c=='s'||c==' '; }), tok.end());
         if (tok.empty()) continue;
         const int id = stoi(tok);
-        if (id < 1 || id > NUM_STATES) throw runtime_error("state id 必須在 1–36: " + tok);
+        if (id < 1 || id > NUM_STATES) throw runtime_error("state id must be in 1–36: " + tok);
         ids.push_back(id);
     }
     sort(ids.begin(), ids.end());
     ids.erase(unique(ids.begin(), ids.end()), ids.end());
-    if (ids.empty()) throw runtime_error("state 清單是空的");
+    if (ids.empty()) throw runtime_error("state list is empty");
     return ids;
 }
 
@@ -1193,7 +1193,7 @@ string idsTag(const vector<int>& ids) {
 // ----------------------------------------------------------------------------
 // One run
 // ----------------------------------------------------------------------------
-// state log 一律用 7 個 action 通道的欄位排列（S20/S36 的第 a 欄 = 實際 action a+1；不在動作集者補 0）
+// The state log always uses the column layout of 7 action channels (column a of S20/S36 = actual action a+1; 0 for actions not in the set)
 inline string canonicalStateRow(const StateVec& s, int nA, const vector<int>& actMap) {
     ostringstream os;
     os << setprecision(5) << fixed;
@@ -1211,11 +1211,11 @@ inline string canonicalStateRow(const StateVec& s, int nA, const vector<int>& ac
 RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, vector<string>& stateLog) {
     Params p = p0;
     if (cfg.nActions > 0) p.n_actions = cfg.nActions;
-    if (p.n_actions < 1 || p.n_actions > DDQN_ACTION_DIM) throw runtime_error("n_actions 必須在 1–7");
-    vector<int> actMap;                    // 網路輸出 index → 實際 action id（0-based）
+    if (p.n_actions < 1 || p.n_actions > DDQN_ACTION_DIM) throw runtime_error("n_actions must be in 1–7");
+    vector<int> actMap;                    // network output index -> actual action id (0-based)
     if (!cfg.actions.empty()) {
         for (int id : cfg.actions) {
-            if (id < 1 || id > DDQN_ACTION_DIM) throw runtime_error("action id 必須在 1–7");
+            if (id < 1 || id > DDQN_ACTION_DIM) throw runtime_error("action id must be in 1–7");
             actMap.push_back(id - 1);
         }
     } else {
@@ -1223,10 +1223,10 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
     }
     p.n_actions = (int)actMap.size();
     if (!cfg.randWeights.empty() && cfg.randWeights.size() != actMap.size())
-        throw runtime_error(cfg.name + "：randWeights 數量必須等於動作數");
+        throw runtime_error(cfg.name + ": the number of randWeights must equal the number of actions");
     const auto tic = chrono::high_resolution_clock::now();
     mt19937 g(seed);
-    mt19937 logRng(seed ^ 0x9E3779B9u);   // 抽樣 log 用，不干擾主亂數流
+    mt19937 logRng(seed ^ 0x9E3779B9u);   // for log sampling; does not disturb the main random stream
     uniform_real_distribution<double> U(0.0, 1.0);
     const size_t budget = static_cast<size_t>(p.max_decode_calls);
     const bool useDDQN = (cfg.ctrl == Control::DDQN);
@@ -1257,7 +1257,7 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
     size_t lastImproveCall = 0;
     OperatorHistory opHist;
     opHist.window = p.gain_window;
-    double neutralRate = 0.0;   // S35：上一代局部算子步的中性移動比例
+    double neutralRate = 0.0;   // S35: neutral move rate of the local operator steps in the previous generation
 
     auto tryUpdateBest = [&](const Individual& x) {
         if (x.dec.F > gbestF) {
@@ -1278,7 +1278,7 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
         tryUpdateBest(x);
         pop.push_back(std::move(x));
     }
-    if ((int)pop.size() != p.pop_size) throw runtime_error("初始族群無法在預算內產生");
+    if ((int)pop.size() != p.pop_size) throw runtime_error("the initial population cannot be generated within the budget");
 
     vector<double> history{gbestF};
     int gen = 0;
@@ -1305,11 +1305,11 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
             return ctx;
         };
 
-        // ---- GA：tournament + OX + insertion mutation ----
+        // ---- GA: tournament + OX + insertion mutation ----
         vector<Individual> offspring;
         vector<StateVec> states;
         offspring.reserve(p.pop_size - 1);
-        vector<pair<uint64_t, double>> seen;           // dedupe 用：本代已產生的（已拆集合, F）
+        vector<pair<uint64_t, double>> seen;           // for dedupe: (removed set, F) already generated in this generation
         if (p.dedupe) seen.push_back({prefixMask(elite.dec), elite.dec.F});
         auto isDup = [&](const Individual& c) {
             const uint64_t m = prefixMask(c.dec);
@@ -1334,7 +1334,7 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
                 child.parentBestF = (std::max)(pop[ia].dec.F, pop[ib].dec.F);
                 tryUpdateBest(child);
                 if (p.dedupe) {
-                    if (isDup(child) && budgetLeft()) {       // 重複 → 隨機新個體（多花 1 次 NFE）
+                    if (isDup(child) && budgetLeft()) {       // duplicate -> random new individual (costs 1 more NFE)
                         vector<int> chr = base;
                         shuffle(chr.begin(), chr.end(), g);
                         Individual imm = evaluateChromosome(chr, calls);
@@ -1347,13 +1347,13 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
             }
         }
 
-        // ---- 局部算子步（GA_ONLY 跳過，全部預算給 GA）----
+        // ---- local operator step (skipped by GA_ONLY, the whole budget goes to the GA) ----
         if (cfg.ctrl != Control::GA_ONLY) {
             vector<int> actions(offspring.size());
             vector<char> greedy(offspring.size(), 0);
             if (useDDQN) {
                 actions = ddqn->selectActionsBatch(states, epsilon, g, greedy);
-            } else if (!cfg.randWeights.empty()) {   // 同頻率隨機對照：固定比例、不看狀態
+            } else if (!cfg.randWeights.empty()) {   // random control with fixed frequencies, independent of the state
                 discrete_distribution<int> A(cfg.randWeights.begin(), cfg.randWeights.end());
                 for (auto& a : actions) a = A(g);
             } else {
@@ -1364,10 +1364,10 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
             int nApplied = 0, nNeutral = 0;
             for (size_t i = 0; i < offspring.size(); ++i) {
                 if (!budgetLeft()) break;
-                if (p.p_ls < 1.0 && U(g) >= p.p_ls) continue;   // 這個子代不做局部算子步
+                if (p.p_ls < 1.0 && U(g) >= p.p_ls) continue;   // this offspring skips the local operator step
                 Individual& x = offspring[i];
-                const int j = actions[i];          // 網路輸出 index
-                const int a = actMap[j];           // 實際 action id（0-based）
+                const int j = actions[i];          // network output index
+                const int a = actMap[j];           // actual action id (0-based)
                 const int dcl = decile();
                 const double Fbefore = x.dec.F;
                 const double gbestBefore = gbestF;
@@ -1390,7 +1390,7 @@ RunResult runOnce(const Params& p0, unsigned seed, const AblationConfig& cfg, ve
                     if (fabs(cand.dec.F - Fbefore) <= 1e-12) ++nNeutral;
                     cand.parentBestF = x.parentBestF;
                     reward = (cand.dec.F - Fbefore) / (fabs(Fbefore) + p.xi);
-                    if (p.reward_mode == 1 && reward < 0.0) reward = 0.0;   // 被拒絕的候選解一律 0（見 Params::reward_mode）
+                    if (p.reward_mode == 1 && reward < 0.0) reward = 0.0;   // rejected candidates always get 0 (see Params::reward_mode)
                     if (cand.dec.F > gbestBefore) reward += p.kappa;
                     improved = (cand.dec.F > Fbefore);
                     tryUpdateBest(cand);

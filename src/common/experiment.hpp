@@ -1,18 +1,18 @@
 #ifndef DPA_EXPERIMENT_HPP
 #define DPA_EXPERIMENT_HPP
 // =============================================================================
-//  src/common/experiment.hpp — 第 5 章實驗共用設定與輸出
+//  src/common/experiment.hpp — shared settings and output for the experiments in Section 5
 //
-//  隨機種子（論文第 5 章；各組互不重疊）
-//    調參（5.2 節）        1001–1010
-//    方法比較（5.3 節）    30 個 seeds：formalSeeds()
-//    消融分析（5.4 節）    6001–6050
-//    問題特性分析（5.5 節）8001–8010
+//  Random seeds (Section 5; the sets do not overlap)
+//    Tuning (Section 5.2)                     1001–1010
+//    Algorithm comparison (Section 5.3)       30 seeds: formalSeeds()
+//    Ablation analysis (Section 5.4)          6001–6050
+//    Problem characteristic analysis (5.5)    8001–8010
 //
-//  方法比較之輸出（每個方法、每個 E_max 各一組）
-//    formal_B<E_max>_<方法>.csv                       每個 seed 一列：Best F、k⋆、e^imp、評估次數、時間
-//    convergence_curve/formal_B<E_max>_<方法>_convergence.csv
-//                                                     每次評估一列：第 e 次評估後之最佳值（圖 10、11）
+//  Output of the algorithm comparison (one set per method and E_max)
+//    formal_B<E_max>_<method>.csv                     one row per seed: best F, k⋆, e^imp, evaluations, time
+//    convergence_curve/formal_B<E_max>_<method>_convergence.csv
+//                                                     one row per evaluation: best value after the e-th evaluation (Figs. 10, 11)
 // =============================================================================
 #include <algorithm>
 #include <atomic>
@@ -31,7 +31,7 @@
 
 namespace dpa::exp {
 
-inline const std::vector<unsigned>& formalSeeds() {               // 5.3 節：各方法相同之 30 個 seeds
+inline const std::vector<unsigned>& formalSeeds() {               // Section 5.3: the same 30 seeds for every method
     static const std::vector<unsigned> s = {
         12345, 23456, 34567, 45678, 56789, 67890, 78901, 89012, 90123, 13579,
         24680, 35791, 46802, 57913, 68024, 79135, 80246, 91357, 10468, 21579,
@@ -43,11 +43,11 @@ inline std::vector<unsigned> seedRange(unsigned first, unsigned count) {
     std::iota(s.begin(), s.end(), first);
     return s;
 }
-inline std::vector<unsigned> tuningSeeds()   { return seedRange(1001, 10); }   // 5.2 節
-inline std::vector<unsigned> ablationSeeds() { return seedRange(6001, 50); }   // 5.4 節
-inline std::vector<unsigned> problemSeeds()  { return seedRange(8001, 10); }   // 5.5 節
+inline std::vector<unsigned> tuningSeeds()   { return seedRange(1001, 10); }   // Section 5.2
+inline std::vector<unsigned> ablationSeeds() { return seedRange(6001, 50); }   // Section 5.4
+inline std::vector<unsigned> problemSeeds()  { return seedRange(8001, 10); }   // Section 5.5
 
-// 以 T 個執行緒平行執行各 seed（每次執行本身為單執行緒），結果依 seed 順序回傳
+// Run the seeds in parallel with T threads (each run is single-threaded); results are returned in seed order
 template <class RunFn>
 auto runSeeds(const std::vector<unsigned>& seeds, int threads, RunFn run, const std::string& label = "") {
     using R = decltype(run(0u));
@@ -80,7 +80,7 @@ auto runSeeds(const std::vector<unsigned>& seeds, int threads, RunFn run, const 
     return res;
 }
 
-// 5.3 節方法比較之輸出（格式見檔頭）
+// Output of the algorithm comparison in Section 5.3 (format: see file header)
 template <class R>
 void writeComparison(const std::string& method, std::size_t Emax, const std::vector<unsigned>& seeds,
                      const std::vector<R>& res) {

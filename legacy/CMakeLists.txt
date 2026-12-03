@@ -11,7 +11,7 @@ endif()
 
 find_package(Torch REQUIRED)
 
-# 自動抓取本資料夾所有 .cpp，每個檔各建一個執行檔
+# Build one executable for every .cpp file in this folder
 file(GLOB SRC_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/*.cpp")
 
 foreach(SRC ${SRC_FILES})

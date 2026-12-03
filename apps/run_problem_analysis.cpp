@@ -1,26 +1,26 @@
 // =============================================================================
-//  apps/run_problem_analysis.cpp — 論文 5.5 節：問題特性分析（表 14、表 15、圖 13）
+//  apps/run_problem_analysis.cpp — Section 5.5: problem characteristic analysis (Tables 14, 15, Fig. 13)
 //
-//  案例 3；基準設定 r₃ = 0.60、w = 0.15。每個情境以 GA+DDQN（表 7 參數）求解 10 次
-//  （E_max = 20,000，seeds 8001–8010），取目標值最高者為該情境之最佳解。
+//  Case 3; base setting r₃ = 0.60, w = 0.15. Each scenario is solved 10 times by GA+DDQN (Table 7 parameters)
+//  (E_max = 20,000, seeds 8001–8010); the run with the highest objective value gives the best solution of the scenario.
 //
-//  情境
-//    4.5.1 損傷傳遞（表 14）
-//      ACC_FULL   以完整模型規劃與評估
-//      ACC_NONE   以「忽略損傷傳遞」模型規劃（π_l = 0，零件受損機率維持 δ_i⁰），
-//                 再以完整模型評估同一計畫（同一優先排列、同一終止點 k）
-//    5.5.2–5.5.3 材料回收價值比例與單位時間拆卸成本（表 15、圖 13）
+//  Scenarios
+//    5.5.1 Damage propagation (Table 14)
+//      ACC_FULL   planned and evaluated with the full model
+//      ACC_NONE   planned with the model that ignores damage propagation (π_l = 0, damage probabilities stay at δ_i⁰),
+//                 then the same plan is evaluated with the full model (same priority list, same stopping point k)
+//    5.5.2–5.5.3 Material recovery value ratio and unit time disassembly cost (Table 15, Fig. 13)
 //      GRID_r<r₃>_w<w>   r₃ ∈ {0.30, 0.40, 0.50, 0.60, 0.70, 0.80}
-//                        w  ∈ {0.5, 0.75, 1.0, 1.25, 1.5, 2.0} × 0.15，共 36 組（完整模型）
-//      表 15 之單因子結果即 w = 0.15（r₃ 變動）與 r₃ = 0.60（w 變動）兩個切面。
+//                        w  ∈ {0.5, 0.75, 1.0, 1.25, 1.5, 2.0} × 0.15, 36 combinations in total (full model)
+//      The one-factor results in Table 15 are the two slices w = 0.15 (r₃ varies) and r₃ = 0.60 (w varies).
 //
-//  最佳解之目標值分解（5.5 節）：f = V − C + V̄
-//    V  前 k⋆ 步之期望回收價值 Σ v、C 期望拆卸成本 Σ c、V̄ 殘體期望價值 Σ v̄（公式 (4)）、
-//    B̄ 前 k⋆ 步之期望破壞性拆卸次數 Σ β_{S(t)}(t)
+//  Decomposition of the best objective value (Section 5.5): f = V − C + V̄
+//    V  expected recovery value Σ v of the first k⋆ steps, C expected disassembly cost Σ c, V̄ expected residual value Σ v̄ (Eq. (4)),
+//    B̄ expected number of destructive disassemblies Σ β_{S(t)}(t) in the first k⋆ steps
 //
-//  用法    run_problem_analysis_case3 [E_max=20000] [threads=4] [seeds=10]
-//  輸出    results/<案例>/problem_analysis_B<E_max>_runs.csv
-//  統計    scripts/table_problem_analysis.py
+//  Usage   run_problem_analysis_case3 [E_max=20000] [threads=4] [seeds=10]
+//  Output  results/<case>/problem_analysis_B<E_max>_runs.csv
+//  Stats   scripts/table_problem_analysis.py
 // =============================================================================
 #include "../src/gaddqn/ga_ddqn.hpp"
 #include "../src/common/experiment.hpp"
@@ -51,10 +51,10 @@ int main(int argc, char** argv) {
     const int nSeeds = (argc >= 4) ? (std::max)(1, std::stoi(argv[3])) : 10;
 
     data::enterResultDir();
-    gaddqn::Params p; p.E_max = Emax;                                  // 表 7
+    gaddqn::Params p; p.E_max = Emax;                                  // Table 7
     const auto seeds = exp::seedRange(8001, (unsigned)nSeeds);
 
-    // 完整模型之資料備份（情境間還原）
+    // Backup of the full-model data (restored between scenarios)
     const auto liaBase = LIA; const double wBase = Wb; const auto tierBase = R_TIER;
     auto restore = [&] { LIA = liaBase; Wb = wBase; R_TIER = tierBase; };
 
@@ -72,21 +72,21 @@ int main(int argc, char** argv) {
     o << "Scenario,Group,r3,w,Propagation,Seed,PlanF,TrueF,kStar,V,C,Vbar,Bbar,ConvCall,TimeSec,DecodedSeq\n";
 
     for (const auto& s : sc) {
-        // 規劃模型
+        // Planning model
         restore();
         R_TIER[RC] = s.r3;
         Wb = s.w;
-        if (!s.propagation) for (auto& l : LIA) l.pi = 0.0;            // 忽略損傷傳遞：π_l = 0
+        if (!s.propagation) for (auto& l : LIA) l.pi = 0.0;            // ignore damage propagation: π_l = 0
         const auto res = exp::runSeeds(seeds, threads, [&](unsigned sd) { return gaddqn::run(p, sd); }, s.name);
 
-        // 評估模型：同一 r₃、w，損傷傳遞恆開啟
+        // Evaluation model: same r₃ and w, damage propagation always on
         restore();
         R_TIER[RC] = s.r3;
         Wb = s.w;
         for (std::size_t i = 0; i < seeds.size(); ++i) {
             const auto& r = res[i];
             const int k = r.best_dec.kStar;
-            const DecodedSolution E = decode(r.best_chromosome);          // 拆卸序列只取決於幾何，與規劃時相同
+            const DecodedSolution E = decode(r.best_chromosome);          // the disassembly sequence depends only on geometry, identical to planning
             if (E.seq != r.best_dec.seq) throw std::runtime_error("decoded sequence changed between planning and evaluation");
             const double trueF = profitAtStop(E, k);
             const Decomposition q = decompose(E, k);

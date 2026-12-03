@@ -39,8 +39,9 @@ namespace fs = std::filesystem;
 //    <outDir>/tune7s2a_p1_B<budget>_runs.csv   (one row per run)
 //    <outDir>/tune7s2a_p2_B<budget>_runs.csv
 //    <outDir>/tune7s2a_<phase>_B<budget>_design.csv  (config list; p2 also OA levels)
-//  Then: python "analyze tool\analyze_tune_7s2a.py" <runs.csv> -> ranked.csv (Rank 1 first), ANOVA report
-//  Uses runOnce7s2a() from ga_ddqn_7s2a_core.hpp = same GA+DDQN as final_ablation_7s2a.exe
+//  Then: python analyze_tool\analyze_tune_7s2a.py <runs.csv> -> ranked.csv (Rank 1 first), ANOVA report
+//  Uses runOnce7s2a() from ga_ddqn_7s2a_core.hpp
+//  Table 7 = Phase-1 Rank 1 + Phase-2 Rank 1 with reward_mode 1; Table 9 = Phase-1 ANOVA
 // ============================================================================
 
 #ifndef ACT_IDX

@@ -2,33 +2,33 @@
 #define DPA_QLPSO_HPP
 // ============================================================================
 //  src/baselines/qlpso.hpp — QL-PSO
-//  論文 4 節基準方法 [15]（Xiao et al., Comput. Ind. Eng. 2025）；參數見論文表 8
-//  論文表 8 之參數：可變鄰域搜尋最大步數 K = 5、學習率 0.005、折扣因子 0、探索率 0.2、
-//                  交換率 0.1、與 gbest 之 OX 比例 0.1（非原文機制，表 8 註）；N = 100
-//  所有基準方法與 GA+DDQN 共用同一 EPCP 解碼與終止點掃描（src/model/epcp.hpp，演算法 1），
-//  每次解碼計為一次評估；評估次數達 E_max 即停止（論文第 3 節、5.3 節）。
-//  以下為原實作之改編說明：
+//  Baseline method of Section 5 [15] (Xiao et al., Comput. Ind. Eng. 2025); parameters in Table 8
+//  Table 8 parameters: maximum VNS steps K = 5, learning rate 0.005, discount factor 0, exploration rate 0.2,
+//                  exchange rate 0.1, OX with gbest ratio 0.1 (not an original mechanism, note of Table 8); N = 100
+//  All baselines share the same EPCP decoding and stopping-point scan as GA+DDQN (src/model/epcp.hpp, Algorithm 1);
+//  each decoding counts as one evaluation, and the run stops when the number of evaluations reaches E_max (Sections 4 and 5.3).
+//  Adaptations of the original method:
 //  Reference: Xiao et al. (2025), Computers & Industrial Engineering 204, 111133
 //
-//  問題/decoder/fitness：沿用 src/model/epcp.hpp（與 GA+DDQN 相同）
-//  原文流程 (Fig.4, Fig.5):
-//    每代:
+//  Problem / decoder / fitness: src/model/epcp.hpp (same as GA+DDQN)
+//  Original procedure (Fig. 4, Fig. 5):
+//    each generation:
 //      M  = PCE(P)                   V1 exchange (rate 0.3)
-//      W  = QL-VNS(M)                每個粒子做 K 步，Q-learning 選鄰域
-//      P  = top-N( M ∪ W )           (μ+λ) 截斷選擇
+//      W  = QL-VNS(M)                K steps per particle, neighborhoods selected by Q-learning
+//      P  = top-N( M ∪ W )           (μ+λ) truncation selection
 //
-//  改寫到本問題的決策（論文 baseline 章節需註明 "adapted"）:
-//    (1) 目標為 max F（原文 min），所有比較反向
-//    (2) 原文 V2(人/機器人) 在本問題不存在 → 刪除 V2 的 crossover/mutation
-//        原文 V1 只有 exchange；可選 gbest_ox_rate>0 加入「與 gbest 做 OX」
-//        （PSO 社會學習的離散化，非原文，預設 0 = 忠於原文）
-//    (3) 可行性由 decoder 保證（原文為懲罰 C1=10），C2 品質懲罰原文無資料 → 不使用
-//    (4) Q-table 3x3 全族群共用、跨代保留（原文未說明）
-//        state = 目前鄰域 {insert, flip, exchange}，action = 下一個鄰域
-//        reward = +1 (F' > F) / -1 (否則或無效解)，逐步 TD 更新（依內文 4.2）
-//    (5) 每個粒子的 VNS 起始 state 隨機；拿掉標準 VND 的 j=1 重置，
-//        鄰域切換完全交給 Q-learning（否則與 QL 選鄰域互相衝突）
-//    (6) 終止條件：decode 次數預算（與 GA+DDQN 對齊），另設 max_generations 上限
+//  Decisions made to adapt the method to this problem (the baseline description in the paper states "adapted"):
+//    (1) the objective is max F (min in the original), so all comparisons are reversed
+//    (2) V2 (human/robot) of the original does not exist in this problem -> the crossover/mutation of V2 is removed
+//        V1 of the original has only exchange; gbest_ox_rate > 0 optionally adds "OX with gbest"
+//        (a discretization of the PSO social learning, not in the original; 0 = faithful to the original)
+//    (3) feasibility is guaranteed by the decoder (the original uses the penalty C1 = 10); no data for the quality penalty C2 -> not used
+//    (4) one 3x3 Q-table shared by the whole swarm and kept across generations (not specified in the original)
+//        state = current neighborhood {insert, flip, exchange}, action = next neighborhood
+//        reward = +1 (F' > F) / -1 (otherwise or infeasible), stepwise TD update (Section 4.2 of the original)
+//    (5) random starting state of the VNS of each particle; the j = 1 reset of the standard VND is removed,
+//        so neighborhood switching is left entirely to Q-learning (otherwise it conflicts with the QL neighborhood selection)
+//    (6) termination: budget of decode calls (aligned with GA+DDQN), plus an upper limit max_generations
 // ============================================================================
 
 #include "../model/epcp.hpp"
@@ -52,17 +52,17 @@ static constexpr int NQ = 3;
 static const char* NB_NAME[NQ] = {"insert", "flip", "exchange"};
 
 struct Params {
-    // 預設值 = 論文表 8（案例 3、E_max = 10,000 調參所得，apps/run_tuning.cpp）
-    int swarm_size = 100;                 // 族群規模 N
-    int max_generations = 1000000;        // 實際由評估預算終止
-    std::size_t max_decode_calls = 40000; // 評估預算 E_max
-    double exchange_rate = 0.10;          // 交換率
-    double gbest_ox_rate = 0.10;          // 與 gbest 之 OX 比例（非原文機制，論文表 8 註）
-    int K = 5;                            // 可變鄰域搜尋最大步數
-    double alpha = 0.005;                 // 學習率
-    double gamma = 0.00;                  // 折扣因子
-    double epsilon = 0.20;                // 探索率
-    bool dedupe_merge = false;            // 合併時去除重複個體（未使用）
+    // default values = Table 8 (tuned on Case 3 with E_max = 10,000, apps/run_tuning.cpp)
+    int swarm_size = 100;                 // population size N
+    int max_generations = 1000000;        // in practice terminated by the evaluation budget
+    std::size_t max_decode_calls = 40000; // evaluation budget E_max
+    double exchange_rate = 0.10;          // exchange rate
+    double gbest_ox_rate = 0.10;          // OX with gbest ratio (not an original mechanism, note of Table 8)
+    int K = 5;                            // maximum number of VNS steps
+    double alpha = 0.005;                 // learning rate
+    double gamma = 0.00;                  // discount factor
+    double epsilon = 0.20;                // exploration rate
+    bool dedupe_merge = false;            // remove duplicate individuals when merging (disabled)
 
 };
 
@@ -90,7 +90,7 @@ public:
         return ids[D(g)];
     }
 
-    // 式(10): Q(s,a) += α [ r + γ max_a' Q(s',a') − Q(s,a) ]
+    // Eq. (10) of the original: Q(s,a) += α [ r + γ max_a' Q(s',a') − Q(s,a) ]
     void update(int s, int a, double r, int sp, double alpha, double gamma) {
         const double maxNext = *max_element(q_[sp].begin(), q_[sp].end());
         q_[s][a] += alpha * (r + gamma * maxNext - q_[s][a]);
@@ -112,7 +112,7 @@ struct Evaluator {
     Particle best;
     int bestGen = 0;
     std::size_t bestCall = 0;
-    vector<double> best_by_nfe;          // 每次評估後之目前最佳值（收斂曲線）
+    vector<double> best_by_nfe;          // current best value after each evaluation (convergence curve)
 
     bool exhausted() const { return calls >= budget; }
 
@@ -127,7 +127,7 @@ struct Evaluator {
             bestGen = gen;
             bestCall = calls;
         }
-        // 收斂曲線：每次評估記錄一次目前最佳值（論文圖 10、11）
+        // convergence curve: record the current best value after each evaluation (Figs. 10, 11)
         best_by_nfe.push_back(bestF);
         return x;
     }
@@ -144,7 +144,7 @@ pair<int, int> twoDistinct(int n, mt19937& g) {
     return {i, j};
 }
 
-// insert: 將位置 j 的元素插到位置 i 的元素之前
+// insert: insert the element at position j before the element at position i
 vector<int> moveInsert(const vector<int>& x, mt19937& g) {
     vector<int> y = x;
     const int n = static_cast<int>(y.size());
@@ -155,7 +155,7 @@ vector<int> moveInsert(const vector<int>& x, mt19937& g) {
     return y;
 }
 
-// flip: 反轉區段 [i..j]
+// flip: reverse the segment [i..j]
 vector<int> moveFlip(const vector<int>& x, mt19937& g) {
     vector<int> y = x;
     const int n = static_cast<int>(y.size());
@@ -166,7 +166,7 @@ vector<int> moveFlip(const vector<int>& x, mt19937& g) {
     return y;
 }
 
-// exchange: 交換位置 i, j
+// exchange: swap positions i and j
 vector<int> moveExchange(const vector<int>& x, mt19937& g) {
     vector<int> y = x;
     const int n = static_cast<int>(y.size());
@@ -217,8 +217,8 @@ struct RunResult {
     double best_fitness = -numeric_limits<double>::infinity();
     vector<int> best_chromosome;
     DecodedSolution best_dec;
-    vector<double> best_history;          // 每代結束時的 gbest
-    vector<double> best_by_nfe;           // 每次評估後之目前最佳值（收斂曲線）
+    vector<double> best_history;          // gbest at the end of each generation
+    vector<double> best_by_nfe;           // current best value after each evaluation (convergence curve)
     double time_sec = 0.0;
     unsigned seed = 0;
     std::size_t decode_calls = 0;
@@ -226,8 +226,8 @@ struct RunResult {
     int best_found_generation = 0;
     std::size_t best_found_call = 0;
     array<array<double, NQ>, NQ> q{};
-    array<std::size_t, NQ> nb_used{};     // 各鄰域被選次數
-    array<std::size_t, NQ> nb_improved{}; // 各鄰域成功改善次數
+    array<std::size_t, NQ> nb_used{};     // number of times each neighborhood is selected
+    array<std::size_t, NQ> nb_improved{}; // number of successful improvements of each neighborhood
 };
 
 RunResult runOnce(const Params& p, unsigned seed) {
@@ -242,7 +242,7 @@ RunResult runOnce(const Params& p, unsigned seed) {
     QTable Q;
     RunResult r;
 
-    // ---- 初始化：隨機排列 → decoder ----
+    // ---- initialization: random permutations -> decoder ----
     vector<int> base(NP);
     iota(base.begin(), base.end(), 1);
     vector<Particle> swarm;
@@ -286,7 +286,7 @@ RunResult runOnce(const Params& p, unsigned seed) {
                 Particle c = ev.eval(y, gen);
                 M.push_back(c.dec.valid ? std::move(c) : x);
             } else {
-                M.push_back(x);   // 未變動不重新 decode
+                M.push_back(x);   // unchanged, not decoded again
             }
         }
 

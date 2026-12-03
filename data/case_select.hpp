@@ -1,14 +1,14 @@
 #ifndef DPA_CASE_SELECT_HPP
 #define DPA_CASE_SELECT_HPP
 // =============================================================================
-//  data/case_select.hpp — 選擇測試案例（論文 5.1 節、表 6）
+//  data/case_select.hpp — test case selection (Section 5.1, Table 6)
 //
-//  編譯時以巨集 DPA_CASE 指定案例（CMake 會為每個案例各建一個執行檔）：
-//      DPA_CASE = 1  案例 1 手電筒          (n = 12, |L| = 11, |𝒪| = 11)
-//      DPA_CASE = 2  案例 2 吊扇            (n = 26, |L| = 26, |𝒪| = 18)
-//      DPA_CASE = 3  案例 3 桌上型電風扇    (n = 52, |L| = 63, |𝒪| = 44)
-//  所選案例之資料一律放入 namespace dpa::data，模型與演算法程式只透過此介面讀取，
-//  因此三個案例共用完全相同之 EPCP 解碼器與演算法程式碼。
+//  The case is selected at compile time with the macro DPA_CASE (CMake builds one executable per case):
+//      DPA_CASE = 1  Case 1 flashlight      (n = 12, |L| = 11, |𝒪| = 11)
+//      DPA_CASE = 2  Case 2 ceiling fan     (n = 26, |L| = 26, |𝒪| = 18)
+//      DPA_CASE = 3  Case 3 desk fan        (n = 52, |L| = 63, |𝒪| = 44)
+//  The data of the selected case are placed in namespace dpa::data; the model and the algorithms read them only through
+//  this interface, so all three cases share exactly the same EPCP decoder and algorithm code.
 // =============================================================================
 #ifndef DPA_CASE
 #define DPA_CASE 3
@@ -29,9 +29,9 @@ using src::Tier; using src::RU; using src::RM; using src::RC; using src::DP;
 using src::Part; using src::PART; using src::tBase;
 using src::Wb; using src::R_TIER; using src::SMP; using src::SMN; using src::SMD;
 
-// 手電筒資料以「作業 → liaison」記錄（每項作業恰含一條 liaison）；
-// 此處轉成三案例共用之「liaison → 所屬作業 op」格式。τ_o^N = −1 只出現在
-// 焊接 liaison（ν_l = 0，必為破壞性拆卸），因此從不被使用。
+// The flashlight data are recorded as "operation -> liaison" (each operation contains exactly one liaison);
+// here they are converted to the common "liaison -> operation op" format. τ_o^N = −1 occurs only for
+// welded liaisons (ν_l = 0, always destructive), so it is never used.
 struct Liaison { int id, e1, e2, op; const char* type; int I_N; unsigned DN, DD; double Fl0, pi; };
 struct Operation { int id; const char* name; double tND, tD; };
 
@@ -53,7 +53,7 @@ inline std::array<Operation, NO> OPER = [] {
 }();
 inline constexpr const char* CASE_NAME = "Case 1 flashlight";
 inline constexpr const char* CASE_DIR  = "case1_flashlight";
-inline constexpr double BKS = 97.2234;      // 論文表 6（列舉全部可行序列所得）
+inline constexpr double BKS = 97.2234;      // Table 6 (obtained by enumerating all feasible sequences)
 } // namespace dpa::data
 
 #elif DPA_CASE == 2
@@ -67,7 +67,7 @@ using src::Liaison; using src::LIA; using src::Operation; using src::OPER;
 using src::Wb; using src::R_TIER; using src::SMP; using src::SMN; using src::SMD;
 inline constexpr const char* CASE_NAME = "Case 2 ceiling fan";
 inline constexpr const char* CASE_DIR  = "case2_ceiling_fan";
-inline constexpr double BKS = 830.1420;     // 論文表 6（所有實驗所得最高值）
+inline constexpr double BKS = 830.1420;     // Table 6 (highest value obtained in all experiments)
 } // namespace dpa::data
 
 #elif DPA_CASE == 3
@@ -81,7 +81,7 @@ using src::Liaison; using src::LIA; using src::Operation; using src::OPER;
 using src::Wb; using src::R_TIER; using src::SMP; using src::SMN; using src::SMD;
 inline constexpr const char* CASE_NAME = "Case 3 desk fan";
 inline constexpr const char* CASE_DIR  = "case3_desk_fan";
-inline constexpr double BKS = 373.7899;     // 論文表 6（所有實驗所得最高值）
+inline constexpr double BKS = 373.7899;     // Table 6 (highest value obtained in all experiments)
 } // namespace dpa::data
 
 #else
@@ -89,7 +89,7 @@ inline constexpr double BKS = 373.7899;     // 論文表 6（所有實驗所得�
 #endif
 
 namespace dpa::data {
-// 所有輸出寫入 results/<案例>/ 之下（於 main() 開頭呼叫一次）
+// All outputs are written under results/<case>/ (call once at the start of main())
 inline void enterResultDir() {
     const std::filesystem::path dir = std::filesystem::path("results") / CASE_DIR;
     std::filesystem::create_directories(dir);

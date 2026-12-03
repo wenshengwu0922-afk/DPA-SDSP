@@ -1,19 +1,19 @@
 #ifndef CASE1_FLASHLIGHT_H
 #define CASE1_FLASHLIGHT_H
 // =====================================================================
-//  案例 1：手電筒（論文表 6：n = 12、|L| = 11、|𝒪| = 11、H = {3}）
-//  資料來源：論文第 3.2 節表 3（零件）、表 4（liaison 與作業）、附錄 A（干涉）
-//  本案例每項作業恰含一條 liaison（L_o = {l}），作業與 liaison 之對應
-//  由 data/case_select.hpp 轉成三案例共用之 LIA[].op 格式。
-//  符號對照（論文表 2 ↔ 程式欄位）
-//    零件 i     : R = R_i（回收價值基準）、Haz = 1 表 i ∈ H（危害性零件）、
-//                 Dm0 = δ_i⁰（初始受損機率）、tBase = τ_i^b（基礎移出時間）
-//    liaison l  : e1, e2 = E(l)、op = 所屬作業 o(l)、I_N = ν_l（可否非破壞）、
-//                 DN = D_l^N、DD = D_l^D（候選方向遮罩）、Fl0 = φ_l⁰、pi = π_l
-//    作業 o     : tND = τ_o^N、tD = τ_o^D（非破壞／破壞作業時間）
-//    干涉矩陣   : SMP[d][i][j] = Γ_ijd^P、SMN()[d][l][j] = Γ_ljd^N、SMD()[d][l][j] = Γ_ljd^D
-//    經濟參數   : Wb = w（單位時間拆卸成本）、R_TIER = (r₁, r₂, r₃, r₄) 對應 RU, RM, RC, DP
-//  三案例共用 w = 0.15、(r₁, r₂, r₃, r₄) = (1.00, 0.80, 0.60, −0.10)（論文 5.1 節）。
+//  Case 1: flashlight (Table 6: n = 12, |L| = 11, |𝒪| = 11, H = {3})
+//  Data source: Section 3.2, Table 3 (components), Table 4 (liaisons and operations), Appendix A (interference)
+//  In this case each operation contains exactly one liaison (L_o = {l}); the operation-liaison correspondence
+//  is converted by data/case_select.hpp into the common LIA[].op format of the three cases.
+//  Notation (Table 2 <-> code fields)
+//    component i : R = R_i (base recovery value), Haz = 1 means i ∈ H (hazardous component),
+//                 Dm0 = δ_i⁰ (initial damage probability), tBase = τ_i^b (base removal time)
+//    liaison l  : e1, e2 = E(l), op = operation o(l), I_N = ν_l (non-destructive removal possible),
+//                 DN = D_l^N, DD = D_l^D (candidate direction masks), Fl0 = φ_l⁰, pi = π_l
+//    operation o : tND = τ_o^N, tD = τ_o^D (non-destructive / destructive operation time)
+//    interference : SMP[d][i][j] = Γ_ijd^P, SMN()[d][l][j] = Γ_ljd^N, SMD()[d][l][j] = Γ_ljd^D
+//    economics  : Wb = w (unit time disassembly cost), R_TIER = (r₁, r₂, r₃, r₄) for RU, RM, RC, DP
+//  All three cases use w = 0.15 and (r₁, r₂, r₃, r₄) = (1.00, 0.80, 0.60, −0.10) (Section 5.1).
 // =====================================================================
 #include <array>
 #include <vector>
@@ -22,104 +22,104 @@
 namespace case1_flashlight {
 
 // ---------------------------------------------------------------------
-//  維度常數
+//  Dimension constants
 // ---------------------------------------------------------------------
-constexpr int NP  = 12;   // 零件數      N^P
-constexpr int NL  = 11;   // liaison 數  N^L
-constexpr int NO  = 11;   // 作業數      |O|
-constexpr int ND  = 6;    // 方向數      |D|
+constexpr int NP  = 12;   // number of components  N^P
+constexpr int NL  = 11;   // number of liaisons    N^L
+constexpr int NO  = 11;   // number of operations  |O|
+constexpr int ND  = 6;    // number of directions  |D|
 
-// 方向索引:0=X+, 1=X-, 2=Y+, 3=Y-, 4=Z+, 5=Z-
+// Direction index: 0=X+, 1=X-, 2=Y+, 3=Y-, 4=Z+, 5=Z-
 enum Dir { XP=0, XM=1, YP=2, YM=3, ZP=4, ZM=5 };
 constexpr std::array<const char*, ND> DIR_NAME = {"X+","X-","Y+","Y-","Z+","Z-"};
 
-// 方向遮罩 (bitmask,第 d 位為 1 表示該方向屬於候選集合)
+// Direction mask (bitmask; bit d = 1 means the direction belongs to the candidate set)
 constexpr unsigned MASK_XP   = 1u<<XP;
 constexpr unsigned MASK_XM   = 1u<<XM;
-constexpr unsigned MASK_AX   = MASK_XP | MASK_XM;                    // 軸向雙向
-constexpr unsigned MASK_RAD  = (1u<<YP)|(1u<<YM)|(1u<<ZP)|(1u<<ZM);  // 徑向四向
+constexpr unsigned MASK_AX   = MASK_XP | MASK_XM;                    // both axial directions
+constexpr unsigned MASK_RAD  = (1u<<YP)|(1u<<YM)|(1u<<ZP)|(1u<<ZM);  // four radial directions
 constexpr unsigned MASK_NONE = 0u;
 
-// 回收方案索引:0=RU, 1=RM, 2=RC, 3=DP
+// Recovery option index: 0=RU, 1=RM, 2=RC, 3=DP
 enum Tier { RU=0, RM=1, RC=2, DP=3 };
 
 // ---------------------------------------------------------------------
-//  論文表 3：手電筒零件資料                          [維度: n = 12]
+//  Table 3: flashlight component data                [dimension: n = 12]
 // ---------------------------------------------------------------------
 struct Part {
-    int         id;        // 零件編號 (1-based)
+    int         id;        // component number (1-based)
     const char* name;
     const char* material;
-    double      mass_g;    // 質量 (g)
-    double      R;         // R_i      基準回收價值 (NT$)
-    int         Haz;       // Haz_i    危害性指標 {0,1}
-    double      Dm0;       // Dm_i^0   初始受損機率 [0,1]
-    double      tBase;     // t_i^base 基礎移出時間 (s)，由歷史拆卸紀錄統計
+    double      mass_g;    // mass (g)
+    double      R;         // R_i      base recovery value (NT$)
+    int         Haz;       // Haz_i    hazard indicator {0,1}
+    double      Dm0;       // Dm_i^0   initial damage probability [0,1]
+    double      tBase;     // t_i^base base removal time (s), from historical disassembly records
 };
 
 inline std::array<Part, NP> PART = {{
 //   id  name          material        mass    R    Haz   Dm0   tBase
-    { 1, "按鍵帽",     "6061-T6 鋁",   25.0,  20.0,  0,  0.10,  2.0 },
-    { 2, "尾部軟墊",   "矽膠",          3.0,   2.0,  0,  0.30,  1.6 },
-    { 3, "電池載體",   "ABS 塑膠",     15.0,  15.0,  1,  0.20,  1.8 },  // 危害性零件
-    { 4, "桶身",       "6061-T6 鋁",   70.0,  60.0,  0,  0.10,  2.9 },
-    { 5, "卡持夾具",   "不鏽鋼薄鈑",    5.0,   8.0,  0,  0.15,  1.6 },
-    { 6, "導電彈簧",   "鍍鎳鋼",        2.0,   3.0,  0,  0.25,  1.5 },
-    { 7, "燈頭本體",   "6061-T6 鋁",   45.0,  50.0,  0,  0.08,  2.4 },
-    { 8, "鋼珠",       "不鏽鋼",        0.5,   1.0,  0,  0.05,  1.5 },
-    { 9, "detent彈簧", "彈簧鋼",        0.3,   1.0,  0,  0.12,  1.5 },
-    {10, "變焦環",     "6061-T6 鋁",   25.0,  30.0,  0,  0.12,  2.0 },
-    {11, "透鏡",       "PMMA",          8.0,  12.0,  0,  0.15,  1.7 },
-    {12, "Bezel",      "6061-T6 鋁",   15.0,  18.0,  0,  0.10,  1.8 },
+    { 1, "Push button cap",  "6061-T6 aluminum",      25.0,  20.0,  0,  0.10,  2.0 },
+    { 2, "Tail cushion",     "Silicone",               3.0,   2.0,  0,  0.30,  1.6 },
+    { 3, "Battery carrier",  "ABS plastic",           15.0,  15.0,  1,  0.20,  1.8 },  // hazardous component
+    { 4, "Barrel",           "6061-T6 aluminum",      70.0,  60.0,  0,  0.10,  2.9 },
+    { 5, "Retaining clip",   "Stainless steel sheet",  5.0,   8.0,  0,  0.15,  1.6 },
+    { 6, "Contact spring",   "Nickel-plated steel",    2.0,   3.0,  0,  0.25,  1.5 },
+    { 7, "Head body",        "6061-T6 aluminum",      45.0,  50.0,  0,  0.08,  2.4 },
+    { 8, "Steel ball",       "Stainless steel",        0.5,   1.0,  0,  0.05,  1.5 },
+    { 9, "Detent spring",    "Spring steel",           0.3,   1.0,  0,  0.12,  1.5 },
+    {10, "Zoom ring",        "6061-T6 aluminum",      25.0,  30.0,  0,  0.12,  2.0 },
+    {11, "Lens",             "PMMA",                   8.0,  12.0,  0,  0.15,  1.7 },
+    {12, "Bezel",            "6061-T6 aluminum",      15.0,  18.0,  0,  0.10,  1.8 },
 }};
 
-// t_i^base 基礎移出時間 (s)：由歷史拆卸紀錄統計取得，非由質量推算
+// t_i^base base removal time (s): obtained from historical disassembly records, not derived from the mass
 inline double tBase(int i) { return PART[i-1].tBase; }
 
 // ---------------------------------------------------------------------
-//  論文表 4：手電筒 liaison 資料                     [維度: |L| = 11]
+//  Table 4: flashlight liaison data                  [dimension: |L| = 11]
 // ---------------------------------------------------------------------
 struct Liaison {
-    int         id;        // liaison 編號 (1-based)
-    int         e1, e2;    // E(l) 兩端零件 (1-based)
-    const char* type;      // 接合型態
-    int         I_N;       // I_l^N   原始性質指標 {0,1}
-    unsigned    DN;        // D_l^N   非破壞候選方向遮罩
-    unsigned    DD;        // D_l^D   破壞候選方向遮罩
-    double      Fl0;       // Fl_l^0  基礎非破壞失敗機率 [0,1] (I_N=0 時不適用,填 -1)
-    double      pi;        // pi_l    破壞條件受損機率 [0,1]
+    int         id;        // liaison number (1-based)
+    int         e1, e2;    // E(l), the two end components (1-based)
+    const char* type;      // joint type
+    int         I_N;       // I_l^N   original property indicator {0,1}
+    unsigned    DN;        // D_l^N   non-destructive candidate direction mask
+    unsigned    DD;        // D_l^D   destructive candidate direction mask
+    double      Fl0;       // Fl_l^0  base non-destructive failure probability [0,1] (not applicable when I_N = 0, set to -1)
+    double      pi;        // pi_l    conditional damage probability of destructive removal [0,1]
 };
 
 inline std::array<Liaison, NL> LIA = {{
-//   Fl0 之推導：接合型式基礎率 x 腐蝕暴露 x 製程處理 x 可維修性
-//     型式基礎率：卡榫 0.05、卡固 0.08、孔壁 0.10、卡持 0.12、螺紋 0.15、
-//                 同軸滑動 0.15、孔內 0.15、壓入 0.20
-//     腐蝕暴露  ：內部密閉 x1.0、外露大氣 x1.5、電池艙電解液 x2.0
-//     製程處理  ：無 x1.0、施加螺紋膠或密封膠 x1.5
-//     可維修性  ：設計為使用者反覆操作 x0.7、原廠一次組裝 x1.0
+//   Derivation of Fl0: base rate of the joint type x corrosion exposure x process treatment x maintainability
+//     base rate of the joint type: snap-fit 0.05, lock fit 0.08, bore constraint 0.10, clip 0.12, thread 0.15,
+//                 coaxial sliding 0.15, in-hole constraint 0.15, press-fit 0.20
+//     corrosion exposure  : sealed interior x1.0, exposed to air x1.5, battery compartment electrolyte x2.0
+//     process treatment   : none x1.0, thread locker or sealant applied x1.5
+//     maintainability     : designed for repeated user operation x0.7, assembled once at the factory x1.0
 //   id  e1  e2  type          I_N  D^N            D^D        Fl0    pi
-    { 1,  1,  2, "壓入",        1,  MASK_XM,      MASK_RAD,  0.21,  0.10 },  // 0.20x1.5x0.7 外露橡膠，使用者可及
-    { 2,  1,  3, "卡榫",        1,  MASK_XM,      MASK_XM,   0.10,  0.25 },  // 0.05x2.0 電池艙
-    { 3,  1,  4, "螺紋",        1,  MASK_AX,      MASK_RAD,  0.21,  0.20 },  // 0.15x2.0x0.7 電池艙螺紋，使用者可及
-    { 4,  4,  5, "卡持",        1,  MASK_XP,      MASK_RAD,  0.18,  0.08 },  // 0.12x1.5 外露卡扣疲勞
-    { 5,  4,  7, "螺紋",        1,  MASK_AX,      MASK_RAD,  0.29,  0.35 },  // 0.15x1.3x1.5 螺紋膠+熱循環
-    { 6,  6,  7, "焊接",        0,  MASK_NONE,    MASK_RAD, -1.00,  0.05 },  // 本質須破壞
-    { 7,  7,  8, "孔壁拘束",    1,  MASK_RAD,     MASK_RAD,  0.10,  0.10 },  // 0.10x1.0 內部密閉
-    { 8,  7,  9, "孔內拘束",    1,  MASK_RAD,     MASK_RAD,  0.15,  0.10 },  // 0.15x1.0 彈簧糾纏
-    { 9,  7, 10, "同軸滑動",    1,  MASK_XP,      MASK_RAD,  0.23,  0.20 },  // 0.15x1.5 外露 O 環乾涸
-    {10, 10, 12, "螺紋",        1,  MASK_AX,      MASK_RAD,  0.23,  0.22 },  // 0.15x1.5 外露螺紋
-    {11, 11, 12, "卡固",        1,  MASK_XM,      MASK_RAD,  0.12,  0.40 },  // 0.08x1.5 密封膠
+    { 1,  1,  2, "Press-fit",           1,  MASK_XM,      MASK_RAD,  0.21,  0.10 },  // 0.20x1.5x0.7 exposed rubber, user-accessible
+    { 2,  1,  3, "Snap-fit",            1,  MASK_XM,      MASK_XM,   0.10,  0.25 },  // 0.05x2.0 battery compartment
+    { 3,  1,  4, "Thread",              1,  MASK_AX,      MASK_RAD,  0.21,  0.20 },  // 0.15x2.0x0.7 battery compartment thread, user-accessible
+    { 4,  4,  5, "Clip",                1,  MASK_XP,      MASK_RAD,  0.18,  0.08 },  // 0.12x1.5 exposed clip fatigue
+    { 5,  4,  7, "Thread",              1,  MASK_AX,      MASK_RAD,  0.29,  0.35 },  // 0.15x1.3x1.5 thread locker + thermal cycling
+    { 6,  6,  7, "Weld",                0,  MASK_NONE,    MASK_RAD, -1.00,  0.05 },  // destructive by nature
+    { 7,  7,  8, "Bore constraint",     1,  MASK_RAD,     MASK_RAD,  0.10,  0.10 },  // 0.10x1.0 sealed interior
+    { 8,  7,  9, "In-hole constraint",  1,  MASK_RAD,     MASK_RAD,  0.15,  0.10 },  // 0.15x1.0 spring entanglement
+    { 9,  7, 10, "Coaxial sliding",     1,  MASK_XP,      MASK_RAD,  0.23,  0.20 },  // 0.15x1.5 exposed O-ring dried out
+    {10, 10, 12, "Thread",              1,  MASK_AX,      MASK_RAD,  0.23,  0.22 },  // 0.15x1.5 exposed thread
+    {11, 11, 12, "Lock fit",            1,  MASK_XM,      MASK_RAD,  0.12,  0.40 },  // 0.08x1.5 sealant
 }};
 
 // ---------------------------------------------------------------------
-//  論文表 4：手電筒作業資料（τ_o^N、τ_o^D）          [維度: |𝒪| = 11]
-//  本案例每作業對應單一 liaison,故 L_o = {l}
+//  Table 4: flashlight operation data (τ_o^N, τ_o^D)  [dimension: |𝒪| = 11]
+//  In this case each operation corresponds to a single liaison, so L_o = {l}
 // ---------------------------------------------------------------------
 struct Operation {
-    int    id;             // 作業編號 (1-based)
-    int    liaison;        // L_o 所含 liaison (1-based)
-    double tND;            // t_o^ND 非破壞作業時間 (s);不適用填 -1
-    double tD;             // t_o^D  破壞作業時間 (s)
+    int    id;             // operation number (1-based)
+    int    liaison;        // liaison contained in L_o (1-based)
+    double tND;            // t_o^ND non-destructive operation time (s); -1 if not applicable
+    double tD;             // t_o^D  destructive operation time (s)
 };
 
 inline std::array<Operation, NO> OPER = {{
@@ -129,27 +129,27 @@ inline std::array<Operation, NO> OPER = {{
     { 3,  3,  15.0,  90.0 },
     { 4,  4,  10.0,  20.0 },
     { 5,  5,  20.0, 120.0 },
-    { 6,  6,  -1.00,  156.25 },   // 6-7  焊接：烙鐵解焊／剪斷彈簧腳，費工
-    { 7,  7,  50.00, 250.00 },   // 7-8  鋼珠：磁吸或衝桿敲出，孔內作業
-    { 8,  8,  62.50, 281.25 },   // 7-9  detent 彈簧：鑷取或鑽孔，最為費工
-    { 9,  9,  93.75, 375.00 },   // 7-10 變焦環：須克服 detent 彈力或切割
+    { 6,  6,  -1.00,  156.25 },   // 6-7  weld: desoldering with an iron / cutting the spring leg, laborious
+    { 7,  7,  50.00, 250.00 },   // 7-8  steel ball: magnetic pick-up or knocked out with a punch, in-hole work
+    { 8,  8,  62.50, 281.25 },   // 7-9  detent spring: tweezers or drilling, the most laborious
+    { 9,  9,  93.75, 375.00 },   // 7-10 zoom ring: overcome the detent spring force or cut
     {10, 10,  12.0,  80.0 },
     {11, 11,   5.0,  30.0 },
 }};
 
 // ---------------------------------------------------------------------
 // ---------------------------------------------------------------------
-//  經濟參數（論文 5.1 節，三案例相同）
+//  Economic parameters (Section 5.1, identical for the three cases)
 // ---------------------------------------------------------------------
-inline double Wb = 0.15;   // w：單位時間拆卸成本
-inline std::array<double,4> R_TIER = {1.00,0.80,0.60, -0.10};  // RU, RM, RC, DP；三案例共用
+inline double Wb = 0.15;   // w: unit time disassembly cost
+inline std::array<double,4> R_TIER = {1.00,0.80,0.60, -0.10};  // RU, RM, RC, DP; shared by the three cases
 
 // ---------------------------------------------------------------------
-//  零件空間干涉矩陣  SM^P                    [維度: NP x NP x ND = 12x12x6]
-//  SMP[d][i][j] = 1  表示零件 j 阻礙零件 i 沿方向 d 整體移出
-//  索引為 0-based (零件 k 對應索引 k-1)
+//  Component interference matrix SM^P           [dimension: NP x NP x ND = 12x12x6]
+//  SMP[d][i][j] = 1 means component j blocks the removal of component i along direction d
+//  0-based indices (component k corresponds to index k-1)
 // ---------------------------------------------------------------------
-// 論文表 A.1：零件移出干涉關係 Γ^P（SMP[d][i][j] = 1 表 j 阻擋 i 沿方向 d 移出）
+// Table A.1: component removal interference Γ^P (SMP[d][i][j] = 1 means j blocks the removal of i along direction d)
 constexpr std::array<std::array<std::array<int,NP>,NP>,ND> SMP = {{
 // ---------------- d = 0 : X+ ----------------
 {{
@@ -244,37 +244,37 @@ constexpr std::array<std::array<std::array<int,NP>,NP>,ND> SMP = {{
 }};
 
 // ---------------------------------------------------------------------
-//  Liaison 干涉矩陣 SM^N / SM^D          [維度: NL x NP x ND = 11x12x6]
-//  以稀疏清單給定;未列者為 0
-//  {liaison(1-based), 方向遮罩, 阻擋零件(1-based)}
+//  Liaison interference matrices SM^N / SM^D     [dimension: NL x NP x ND = 11x12x6]
+//  given as sparse lists; entries not listed are 0
+//  {liaison (1-based), direction mask, blocking component (1-based)}
 // ---------------------------------------------------------------------
 struct Block { int liaison; unsigned dirMask; int blocker; };
 
-// 論文表 A.2：非破壞性拆卸干涉關係 Γ^N（稀疏輸入）
+// Table A.2: non-destructive disassembly interference Γ^N (sparse input)
 constexpr std::array<Block, 6> BLOCK_N = {{
-    { 2, MASK_XM,  1},   // 1-3  被 按鍵帽 擋
-    { 7, MASK_RAD,10},   // 7-8  被 變焦環 擋
-    { 8, MASK_RAD,10},   // 7-9  被 變焦環 擋
-    { 8, MASK_RAD, 8},   // 7-9  被 鋼珠   擋
-    { 9, MASK_XP, 12},   // 7-10 被 Bezel  擋
-    {11, MASK_XM, 10},   // 11-12被 變焦環 擋
+    { 2, MASK_XM,  1},   // 1-3   blocked by push button cap
+    { 7, MASK_RAD,10},   // 7-8   blocked by zoom ring
+    { 8, MASK_RAD,10},   // 7-9   blocked by zoom ring
+    { 8, MASK_RAD, 8},   // 7-9   blocked by steel ball
+    { 9, MASK_XP, 12},   // 7-10  blocked by bezel
+    {11, MASK_XM, 10},   // 11-12 blocked by zoom ring
 }};
 
-// 論文表 A.3：破壞性拆卸干涉關係 Γ^D（稀疏輸入）
+// Table A.3: destructive disassembly interference Γ^D (sparse input)
 constexpr std::array<Block, 4> BLOCK_D = {{
-    { 2, MASK_XM,  1},   // 1-3  被 按鍵帽 擋
-    { 6, MASK_RAD,10},   // 6-7  被 變焦環 擋
-    { 7, MASK_RAD,10},   // 7-8  被 變焦環 擋
-    { 8, MASK_RAD,10},   // 7-9  被 變焦環 擋
+    { 2, MASK_XM,  1},   // 1-3   blocked by push button cap
+    { 6, MASK_RAD,10},   // 6-7   blocked by zoom ring
+    { 7, MASK_RAD,10},   // 7-8   blocked by zoom ring
+    { 8, MASK_RAD,10},   // 7-9   blocked by zoom ring
 }};
 
 // ---------------------------------------------------------------------
-//  由稀疏清單展開為稠密矩陣
+//  Expand the sparse lists into dense matrices
 // ---------------------------------------------------------------------
 using LiaMat = std::array<std::array<std::array<int,NP>,NL>,ND>;  // [d][l][j]
 
 inline LiaMat buildLiaMat(const Block* blk, int n) {
-    LiaMat M{};                       // 全 0
+    LiaMat M{};                       // all 0
     for (int k = 0; k < n; ++k)
         for (int d = 0; d < ND; ++d)
             if (blk[k].dirMask & (1u<<d))
@@ -285,15 +285,15 @@ inline const LiaMat& SMN() { static LiaMat m = buildLiaMat(BLOCK_N.data(), (int)
 inline const LiaMat& SMD() { static LiaMat m = buildLiaMat(BLOCK_D.data(), (int)BLOCK_D.size()); return m; }
 
 // ---------------------------------------------------------------------
-//  衍生結構:由 liaison 端點關係推導,不需另外輸入
+//  Derived structures: derived from the liaison end points, no separate input needed
 // ---------------------------------------------------------------------
-// L^req_i  : 零件 i 之相連 liaison (完整集合,執行時再依 L(t) 過濾)
+// L^req_i  : liaisons connected to component i (full set, filtered by L(t) at run time)
 inline std::vector<std::vector<int>> buildIncidence() {
     std::vector<std::vector<int>> inc(NP+1);
     for (const auto& l : LIA) { inc[l.e1].push_back(l.id); inc[l.e2].push_back(l.id); }
     return inc;
 }
-// Op_i : 移除零件 i 所需作業 (本案例作業與 liaison 一對一)
+// Op_i : operations required to remove component i (one-to-one with liaisons in this case)
 inline std::vector<std::vector<int>> buildOpOfPart() {
     auto inc = buildIncidence();
     std::vector<std::vector<int>> op(NP+1);
@@ -302,7 +302,7 @@ inline std::vector<std::vector<int>> buildOpOfPart() {
             for (const auto& o : OPER) if (o.liaison == l) op[i].push_back(o.id);
     return op;
 }
-// liaison l 的對端零件
+// the other end component of liaison l
 inline int otherEnd(int l, int i) { return LIA[l-1].e1 == i ? LIA[l-1].e2 : LIA[l-1].e1; }
 
 } // namespace case1_flashlight

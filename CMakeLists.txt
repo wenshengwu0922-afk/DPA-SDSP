@@ -2,21 +2,21 @@ cmake_minimum_required(VERSION 3.18 FATAL_ERROR)
 project(DPA_SDSP_GA_DDQN LANGUAGES CXX)
 
 # -----------------------------------------------------------------------------
-#  DPA-SDSP / GA+DDQN — 論文第 5 章實驗程式
-#  每支程式依案例各建一個執行檔（以 DPA_CASE 指定，見 data/case_select.hpp）：
-#    run_comparison_case1/2/3        5.3 節 方法比較（表 10–12、圖 10–11）
-#    run_ablation_case3              5.4 節 消融分析（表 13、圖 12）
-#    run_problem_analysis_case3      5.5 節 問題特性分析（表 14–15、圖 13）
-#    run_tuning_case3                5.2 節 五個方法之參數調整（表 7、表 8）
-#    verify_decoder_case1/2/3        解碼器驗證（案例 1 列舉 BKS）
-#  論文結果以 MSVC（Visual Studio 2022，Release）+ LibTorch 編譯取得。
+#  DPA-SDSP / GA+DDQN — experiment programs for Section 5 of the paper
+#  One executable is built per program and test case (selected by DPA_CASE; see data/case_select.hpp):
+#    run_comparison_case1/2/3        Section 5.3  algorithm comparison (Tables 10–12, Figs. 10–11)
+#    run_ablation_case3              Section 5.4  ablation analysis (Table 13, Fig. 12)
+#    run_problem_analysis_case3      Section 5.5  problem characteristic analysis (Tables 14–15, Fig. 13)
+#    run_tuning_case3                Section 5.2  parameter tuning of the baselines (Table 8)
+#    verify_decoder_case1/2/3        decoder verification (enumerated BKS of Case 1)
+#  The reported results were obtained with MSVC (Visual Studio 2022, Release) + LibTorch.
 # -----------------------------------------------------------------------------
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(WIN32 AND NOT CMAKE_PREFIX_PATH)
-    set(CMAKE_PREFIX_PATH "D:/libtorch_cuda")      # LibTorch 安裝路徑，可用 -DCMAKE_PREFIX_PATH=... 覆寫
+    set(CMAKE_PREFIX_PATH "D:/libtorch_cuda")      # LibTorch installation path; override with -DCMAKE_PREFIX_PATH=...
 endif()
 find_package(Torch REQUIRED)
 

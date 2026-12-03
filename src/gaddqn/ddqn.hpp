@@ -1,16 +1,16 @@
 #ifndef DPA_DDQN_HPP
 #define DPA_DDQN_HPP
 // =============================================================================
-//  src/gaddqn/ddqn.hpp — DDQN 動作選擇器（論文第 4.2 節 Step 4–6）
+//  src/gaddqn/ddqn.hpp — DDQN action selector (Section 4.2, Steps 4–6)
 //
-//  論文對應
-//    公式 (28)      狀態線上標準化 s̃_q = min{5, max[−5, (s_q − μ̂_q)/σ̂_q]}
-//    公式 (29)      ε-greedy 動作選擇
-//    公式 (33)      Double DQN 目標值 y = r + γ Q⁻(s′, argmax_a′ Q(s′, a′; θ); θ⁻)
-//    公式 (34)      mini-batch 均方誤差，以 Adam（學習率 α）更新線上網路
-//    公式 (35)      每訓練 C_syn 次同步目標網路 θ⁻ ← θ
-//    Step 6 (3)     Q 網路：輸入 s̃（3 維）→ 兩層 ReLU 全連接隱藏層（各 n_h 個神經元）
-//                   → 輸出 A1、A2 之 Q 值；經驗回放池容量 M、mini-batch 大小 B
+//  Correspondence with the paper
+//    Eq. (28)       online state standardization s̃_q = min{5, max[−5, (s_q − μ̂_q)/σ̂_q]}
+//    Eq. (29)       ε-greedy action selection
+//    Eq. (33)       Double DQN target y = r + γ Q⁻(s′, argmax_a′ Q(s′, a′; θ); θ⁻)
+//    Eq. (34)       mini-batch mean squared error; the online network is updated with Adam (learning rate α)
+//    Eq. (35)       the target network is synchronized θ⁻ <- θ every C_syn training steps
+//    Step 6 (3)     Q network: input s̃ (3 dimensions) -> two fully connected ReLU hidden layers (n_h neurons each)
+//                   -> Q values of A1 and A2; replay buffer capacity M, mini-batch size B
 // =============================================================================
 #include <torch/torch.h>
 
@@ -26,12 +26,12 @@
 
 namespace dpa::gaddqn {
 
-inline constexpr int STATE_DIM = 3;                    // s = [s₁, s₂, s₃]，公式 (24)
+inline constexpr int STATE_DIM = 3;                    // s = [s₁, s₂, s₃], Eq. (24)
 using StateVec = std::array<float, STATE_DIM>;
 
-inline std::mutex& torchSeedMutex() { static std::mutex m; return m; }   // torch::manual_seed 為全域
+inline std::mutex& torchSeedMutex() { static std::mutex m; return m; }   // torch::manual_seed is global
 
-// Q 網路（Step 6 (3)）
+// Q network (Step 6 (3))
 struct QNetworkImpl : torch::nn::Module {
     torch::nn::Linear fc1{nullptr}, fc2{nullptr}, out{nullptr};
     QNetworkImpl(int stateDim, int actionDim, int nh) {
@@ -49,7 +49,7 @@ TORCH_MODULE(QNetwork);
 
 struct Transition { StateVec s{}; int a = 0; float r = 0.0f; StateVec sNext{}; };   // (s, a, r, s′)
 
-// 經驗回放池（容量 M；滿時移除最舊經驗）
+// Replay buffer (capacity M; the oldest experience is removed when full)
 class ReplayBuffer {
 public:
     explicit ReplayBuffer(std::size_t M) : M_(M) {}
@@ -58,7 +58,7 @@ public:
         buf_.push_back(tr);
     }
     std::size_t size() const { return buf_.size(); }
-    std::vector<Transition> sample(std::size_t B, std::mt19937& g) const {     // 不重複隨機抽取 B 筆（Floyd 抽樣）
+    std::vector<Transition> sample(std::size_t B, std::mt19937& g) const {     // draw B samples without replacement (Floyd sampling)
         const std::size_t N = buf_.size();
         const std::size_t b = (std::min)(B, N);
         std::unordered_set<std::size_t> chosen;
@@ -80,7 +80,7 @@ private:
     std::deque<Transition> buf_;
 };
 
-// 公式 (28)：線上平均數與標準差（Welford），標準化後限制於 [−5, 5]
+// Eq. (28): online mean and standard deviation (Welford), clipped to [−5, 5] after standardization
 struct RunningNorm {
     std::array<double, STATE_DIM> mean{}, m2{};
     double n = 0.0;
@@ -95,7 +95,7 @@ struct RunningNorm {
     float apply(int q, float x) const {
         if (n < 2.0) return 0.0f;
         const double var = m2[q] / (n - 1.0);
-        if (var < 1e-12) return 0.0f;                                   // σ̂ ≈ 0（例如被消融之特徵）
+        if (var < 1e-12) return 0.0f;                                   // σ̂ ≈ 0 (e.g., an ablated feature)
         const double z = (x - mean[q]) / std::sqrt(var);
         return static_cast<float>((std::max)(-5.0, (std::min)(5.0, z)));
     }
@@ -114,7 +114,7 @@ public:
         target_->eval();
     }
 
-    // 公式 (29)：同一線上網路一次為所有子代選擇動作（Step 5）
+    // Eq. (29): one online network selects the actions of all offspring at once (Step 5)
     std::vector<int> selectActions(const std::vector<StateVec>& states, double epsilon, std::mt19937& g) {
         const int n = static_cast<int>(states.size());
         std::vector<int> actions(n, 0);
@@ -135,15 +135,15 @@ public:
         std::uniform_real_distribution<double> U(0.0, 1.0);
         std::uniform_int_distribution<int> A(0, nA_ - 1);
         for (int i = 0; i < n; ++i) {
-            if (U(g) < epsilon) actions[i] = A(g);                     // 機率 ε：隨機選擇
-            else actions[i] = static_cast<int>(amAcc[i]);              // 否則：argmax_a Q(s̃, a; θ)
+            if (U(g) < epsilon) actions[i] = A(g);                     // with probability ε: random selection
+            else actions[i] = static_cast<int>(amAcc[i]);              // otherwise: argmax_a Q(s̃, a; θ)
         }
         return actions;
     }
 
     void remember(const StateVec& s, int a, float r, const StateVec& sNext) { replay_.push({s, a, r, sNext}); }
 
-    // 公式 (33)–(35)：經驗數達 B 後，每次局部搜尋訓練一次
+    // Eqs. (33)–(35): once B experiences are stored, train once per local search
     bool train(std::mt19937& g) {
         if (replay_.size() < B_) return false;
         const auto batch = replay_.sample(B_, g);
@@ -167,20 +167,20 @@ public:
         torch::Tensor y;
         {
             torch::NoGradGuard noGrad;
-            if (gamma_ > 0.0) {                                          // 公式 (33)：Double DQN
+            if (gamma_ > 0.0) {                                          // Eq. (33): Double DQN
                 const auto aStar = online_->forward(sn).argmax(1, true);
                 const auto qNext = target_->forward(sn).gather(1, aStar).squeeze(1);
                 y = r + static_cast<float>(gamma_) * qNext;
             } else {
-                y = r;                                                   // γ = 0（調參水準之一）
+                y = r;                                                   // γ = 0 (one of the tuning levels)
             }
         }
-        const auto loss = torch::mse_loss(q, y);                         // 公式 (34)
+        const auto loss = torch::mse_loss(q, y);                         // Eq. (34)
         optimizer_->zero_grad();
         loss.backward();
         optimizer_->step();
         ++steps_;
-        if (Csyn_ > 0 && steps_ % Csyn_ == 0) syncTarget();              // 公式 (35)
+        if (Csyn_ > 0 && steps_ % Csyn_ == 0) syncTarget();              // Eq. (35)
         return true;
     }
 

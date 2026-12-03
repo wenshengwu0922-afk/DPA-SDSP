@@ -14,7 +14,7 @@ src/common/    Shared experimental settings and output utilities
 scripts/       Statistical analysis and plotting scripts
 tests/         Decoder verification
 results/       Experimental data and analysis outputs
-legacy/        Historical research implementations and analysis scripts
+legacy/        Original GA+DDQN tuning code (Tables 7 and 9)
 ```
 
 ## 2. Correspondence with the manuscript
@@ -37,7 +37,8 @@ legacy/        Historical research implementations and analysis scripts
 | Eqs. (29)–(30) | Epsilon-greedy policy and exploration decay | `DDQNAgent::selectActions()`, `run()` |
 | Eqs. (31)–(35) | Acceptance criterion, reward, and DDQN learning | `run()`, `DDQNAgent::train()` |
 | Table 6, Appendices A–C | Product instances | `data/` |
-| Tables 7–9 | Parameter tuning and ANOVA | Original tuning records, `legacy/`, `apps/run_tuning.cpp` |
+| Tables 7 and 9 | GA+DDQN tuning and Stage 1 ANOVA | `legacy/deskfan_tune_7s2a.cpp`, `legacy/analyze_tool/analyze_tune_7s2a.py` |
+| Table 8 | Baseline tuning | `apps/run_tuning.cpp`, `scripts/table_tuning.py` |
 | Tables 10–12, Figs. 10–11 | Algorithm comparison | `apps/run_comparison.cpp` |
 | Table 13, Fig. 12 | Ablation analysis | `apps/run_ablation.cpp` |
 | Tables 14–15, Fig. 13 | Problem characteristic analysis | `apps/run_problem_analysis.cpp` |
@@ -47,7 +48,7 @@ legacy/        Historical research implementations and analysis scripts
 - C++20 compiler
 - CMake 3.18 or later
 - LibTorch
-- Python with NumPy, pandas, SciPy, Matplotlib, openpyxl, and statsmodels (the latter for historical ANOVA analysis)
+- Python with NumPy, pandas, SciPy, Matplotlib, openpyxl, and statsmodels (the latter for the Table 9 ANOVA)
 
 The reported experiments were conducted using Windows 11, MSVC (Visual Studio 2022, Release configuration), and LibTorch.
 
@@ -82,22 +83,25 @@ The original tuning experiments were conducted on Case 3 with an evaluation budg
 
 The original tuning was performed during development of the seven-feature, two-action GA+DDQN. The selected parameter settings were retained in the final three-feature, two-action implementation.
 
-The archived design matrices, individual runs, rankings, ANOVA outputs, and analysis reports are located in:
+The archived data are located in `results/case3_desk_fan/tuning/GA_DDQN_original/`:
 
-```text
-results/case3_desk_fan/tuning/GA_DDQN_original/
-```
-
-In particular:
-
+- `tune7s2a_p1_B10000_design.csv`: 1,680 Stage 1 configurations.
 - `tune7s2a_p1_B10000_runs.csv`: 16,800 Stage 1 runs.
-- `tune7s2a_p1_B10000_anova.csv`: ANOVA results corresponding to Table 9.
 - `tune7s2a_p1_B10000_ranked.csv`: Stage 1 rankings.
+- `tune7s2a_p1_B10000_anova.csv`: ANOVA results corresponding to Table 9.
 - `tune7s2a_p2_B10000_rm1_design.csv`: L27 design.
 - `tune7s2a_p2_B10000_rm1_runs.csv`: 270 Stage 2 runs.
 - `tune7s2a_p2_B10000_rm1_ranked.csv`: Stage 2 rankings used for parameter selection.
 
-The historical tuning implementation and analysis script are retained as `legacy/deskfan_tune_7s2a.cpp` and `legacy/analyze_tool/analyze_tune_7s2a.py`. The historical execution scripts may require path adjustments and the matching historical build environment.
+The tuning code in `legacy/` is built separately and also requires LibTorch. From the `legacy/` folder:
+
+```powershell
+cmake -S . -B build -DCMAKE_PREFIX_PATH=D:/libtorch_cuda
+cmake --build build --config Release
+.\run_tune_7s2a.ps1 -Step p1    # then a1, p2, a2
+```
+
+Outputs are written to `legacy/output/`.
 
 ### Baseline methods (Table 8)
 
@@ -118,11 +122,7 @@ All baseline tuning experiments use Case 3 and an evaluation budget of 10,000. E
 python scripts\table_tuning.py results\case3_desk_fan\tuning
 ```
 
-The table-generation script also processes the additional GA+DDQN confirmation records if present. Its GA+DDQN selection must not be substituted for the original Table 7 parameter settings.
-
-### Additional GA+DDQN tuning
-
-The `GA_DDQN_s1a_*`, `GA_DDQN_s1b_*`, and `GA_DDQN_confirm_*` files in the main tuning directory document additional experiments and are not the source of the reported Table 7 parameters or Table 9 ANOVA. The archived Stage 1a data contain 1,680 configurations, whereas the current tuning executable fixes duplicate checking to enabled and generates 840 configurations. Stage 1b uses 729 configurations. These records are retained separately from the original tuning data.
+The `GA_DDQN` option of `run_tuning` is not used for the reported results.
 
 ## 6. Reproducing the experiments
 
@@ -200,4 +200,4 @@ The 30 comparison seeds are:
 - One evaluation corresponds to one call to `decode()`, including initialization, duplicate replacement, and local search. All five algorithms use the same evaluation budget.
 - All methods use the same stopping-point evaluation procedure. Feasible stopping points are scanned from `k_min(S)` to `n`; the smallest stopping point is selected in the event of a tie.
 - Differences in standard-library random distributions, floating-point arithmetic, compiler options, and LibTorch execution may affect exact reproducibility across platforms. Identical numerical trajectories should not be assumed across different environments.
-- The `legacy/` directory preserves historical code. Use the main `apps/`, `data/`, and `src/` directories for the final algorithm implementation and the archived CSV files for the reported experimental data.
+- `legacy/` contains only the code of the original GA+DDQN tuning (Tables 7 and 9). All other experiments use `apps/`, `data/`, and `src/`.

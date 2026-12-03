@@ -1,12 +1,12 @@
-"""scripts/plot_convergence.py — 論文圖 10、圖 11（平均收斂曲線）
+"""scripts/plot_convergence.py — Figs. 10 and 11 (mean convergence curves)
 
-用法
-    python scripts/plot_convergence.py results/case2_ceiling_fan --budget 2000      # 圖 10
-    python scripts/plot_convergence.py results/case3_desk_fan    --budget 40000     # 圖 11
+Usage
+    python scripts/plot_convergence.py results/case2_ceiling_fan --budget 2000      # Fig. 10
+    python scripts/plot_convergence.py results/case3_desk_fan    --budget 40000     # Fig. 11
 
-收斂曲線為各評估次數（NFE）下，30 次執行之歷史最佳目標值的平均（論文 5.3 節）。
-讀取 convergence_curve/formal_B<E_max>_<方法>_convergence.csv（每次評估一列）。
-輸出：<資料夾>/convergence_B<E_max>.png（1000 dpi）、.pdf 與 _mean.csv
+The convergence curve is the mean, over 30 runs, of the best-so-far objective value at each number of evaluations (NFE) (Section 5.3).
+Reads convergence_curve/formal_B<E_max>_<method>_convergence.csv (one row per evaluation).
+Output: <folder>/convergence_B<E_max>.png (1000 dpi), .pdf and _mean.csv
 """
 import argparse
 from pathlib import Path
@@ -16,7 +16,7 @@ import pandas as pd
 
 from stats_common import METHOD_LABEL, METHOD_ORDER, paper_style, style_axes
 
-STYLE = {  # 論文圖表規範：方法配色與線型
+STYLE = {  # figure style: color and line type of each method
     "GA_DDQN": ("#1F5AA6", "-", 2.0), "QL_PSO": ("#D55E00", "--", 1.4), "QL_GA": ("#009E73", "-.", 1.4),
     "DMACO": ("#E69F00", ":", 1.8), "MBO_QL": ("#CC79A7", (0, (5, 1, 1, 1, 1, 1)), 1.4)}
 
@@ -45,7 +45,7 @@ def main():
     style_axes(ax)
     ax.set_xlim(0, a.budget)
     hi = max(np.nanmax(v) for k, v in mean.items() if k != "NFE")
-    ax.set_ylim(lo, hi + 0.25 * (hi - lo))                   # 上方留約 20% 給圖例
+    ax.set_ylim(lo, hi + 0.25 * (hi - lo))                   # leave about 20% at the top for the legend
     ax.set_xlabel("Number of function evaluations (NFE)", fontsize=12)
     ax.set_ylabel("Mean best objective value", fontsize=12)
     ax.xaxis.set_major_formatter(plt.matplotlib.ticker.FuncFormatter(lambda x, _: f"{int(x):,}"))

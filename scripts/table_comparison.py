@@ -1,13 +1,13 @@
-"""scripts/table_comparison.py — 論文表 10–12（5.3 節方法比較）
+"""scripts/table_comparison.py — Tables 10–12 (Section 5.3, algorithm comparison)
 
-用法
+Usage
     python scripts/table_comparison.py results/case3_desk_fan [--budgets 10000 20000 40000]
 
-讀取 run_comparison 之 formal_B<E_max>_<方法>.csv，對每個 E_max 計算：
-  Best、Mean、Std、Worst（30 次執行之最佳目標值之最大值、平均值、樣本標準差、最小值）、
-  Friedman 平均排名 Rank；Friedman 檢定 p < 0.05 時，GA+DDQN 對各基準方法做 Wilcoxon 符號等級檢定
-  （雙尾、依 seed 配對），四個比較以 Holm 法校正。五個方法結果完全相同時不檢定（表 10 註）。
-輸出：<資料夾>/table_comparison.md 與 .csv
+Reads formal_B<E_max>_<method>.csv written by run_comparison and computes for each E_max:
+  Best, Mean, Std, Worst (maximum, mean, sample standard deviation, and minimum of the best objective values of 30 runs),
+  the Friedman mean rank Rank; if the Friedman test gives p < 0.05, GA+DDQN is compared with each baseline by the Wilcoxon signed-rank test
+  (two-sided, paired by seed), with Holm adjustment over the four comparisons. No test is applied when all five methods give identical results (note of Table 10).
+Output: <folder>/table_comparison.md and .csv
 """
 import argparse
 import re
@@ -35,7 +35,7 @@ def main():
     a = ap.parse_args()
     folder = Path(a.folder)
     budgets = a.budgets or sorted({int(re.search(r"formal_B(\d+)_", p.name).group(1)) for p in folder.glob("formal_B*_*.csv")})
-    rows, md = [], ["| E_max | 方法 | Best | Mean | Std | Worst | Rank | p 值 |", "|---:|---|---:|---:|---:|---:|---:|---:|"]
+    rows, md = [], ["| E_max | Method | Best | Mean | Std | Worst | Rank | p value |", "|---:|---|---:|---:|---:|---:|---:|---:|"]
     for b in budgets:
         P = load(folder, b).dropna()
         if P.empty:
@@ -53,7 +53,7 @@ def main():
             rows.append(r)
             md.append(f"| {b:,} | {r['Method']} | {r['Best']:.3f} | {r['Mean']:.3f} | {r['Std']:.3f} | {r['Worst']:.3f} | "
                       f"{r['Rank']:.2f} | {fmt_p(r['p_Holm'])} |")
-        md.append(f"|  | Friedman 檢定 p = {fmt_p(p_fr)}（N = {len(P)}） |  |  |  |  |  |  |")
+        md.append(f"|  | Friedman test p = {fmt_p(p_fr)} (N = {len(P)}) |  |  |  |  |  |  |")
     out = pd.DataFrame(rows)
     out.to_csv(folder / "table_comparison.csv", index=False, float_format="%.6f")
     (folder / "table_comparison.md").write_text("\n".join(md) + "\n", encoding="utf-8")

@@ -12,7 +12,7 @@
 #include <set>
 
 // ============================================================================
-//  GA+DDQN 7-state / 2-action structural ablation (PRE-RANK)
+//  GA+DDQN with 7 state features / 2 actions (version used for the tuning in Tables 7 and 9)
 //
 //  Final logical states:
 //    s1 = StopCrowding          <- old S03
@@ -31,9 +31,7 @@
 //    - The DDQN network input is REALLY 7 dimensions here.
 //      The legacy 36-state pool is only used as a calculator; the selected
 //      seven features are compacted into positions [0..6] before the network.
-//    - The DDQN output is 2 actions for FULL7 / state ablations.
-//    - This executable does NOT read any *_ranked.csv.
-//    - It is intended as the pre-rank structural ablation requested on 2026-09-30.
+//    - The DDQN output is 2 actions.
 // ============================================================================
 
 using namespace std;

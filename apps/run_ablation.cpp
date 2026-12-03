@@ -1,15 +1,15 @@
 // =============================================================================
-//  apps/run_ablation.cpp — 論文 5.4 節：消融分析（表 13、圖 12）
+//  apps/run_ablation.cpp — Section 5.4: ablation analysis (Table 13, Fig. 12)
 //
-//  案例 3、E_max = 10,000、seeds 6001–6050（共 50 次），其餘參數同表 7。
-//  變體（src/gaddqn/ga_ddqn.hpp 之 ablationVariants()）：
-//    組件組  GA_DDQN（DDQN 選擇 𝒜 = {A1, A2}）、NO_STATE（s̃ ≡ 0）、RANDOM_50（A1、A2 各 50%）、
-//            ONLY_A2（𝒜 = {A2}）、ONLY_A1（𝒜 = {A1}）、GA_ONLY（不執行局部搜尋，p_ls = 0）
-//    狀態組  DROP_S3（s = [s₁, s₂]）、DROP_S1（s = [s₂, s₃]）、DROP_S2（s = [s₁, s₃]）
+//  Case 3, E_max = 10,000, seeds 6001–6050 (50 runs); all other parameters as in Table 7.
+//  Variants (ablationVariants() in src/gaddqn/ga_ddqn.hpp):
+//    Component group  GA_DDQN (DDQN selects from 𝒜 = {A1, A2}), NO_STATE (s̃ ≡ 0), RANDOM_50 (A1, A2 with 50% each),
+//                     ONLY_A2 (𝒜 = {A2}), ONLY_A1 (𝒜 = {A1}), GA_ONLY (no local search, p_ls = 0)
+//    State group      DROP_S3 (s = [s₁, s₂]), DROP_S1 (s = [s₂, s₃]), DROP_S2 (s = [s₁, s₃])
 //
-//  用法    run_ablation_case3 [E_max=10000] [threads=4]
-//  輸出    results/<案例>/ablation_B<E_max>_runs.csv（每個變體、每個 seed 一列）
-//  統計    scripts/table_ablation.py（Mean、Std、失敗次數 F < 371、達 BKS 次數、Wilcoxon + Holm）
+//  Usage   run_ablation_case3 [E_max=10000] [threads=4]
+//  Output  results/<case>/ablation_B<E_max>_runs.csv (one row per variant and seed)
+//  Stats   scripts/table_ablation.py (Mean, Std, failures F < 371, BKS hits, Wilcoxon + Holm)
 // =============================================================================
 #include "../src/gaddqn/ga_ddqn.hpp"
 #include "../src/common/experiment.hpp"
@@ -23,7 +23,7 @@ int main(int argc, char** argv) {
     const int threads = (argc >= 3) ? (std::max)(1, std::stoi(argv[2])) : 4;
 
     data::enterResultDir();
-    gaddqn::Params p; p.E_max = Emax;                                  // 表 7
+    gaddqn::Params p; p.E_max = Emax;                                  // Table 7
     const auto seeds = exp::ablationSeeds();
     const std::string path = "ablation_B" + std::to_string(Emax) + "_runs.csv";
     std::ofstream o(path);

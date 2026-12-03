@@ -2,22 +2,22 @@
 #define DPA_QLGA_HPP
 // ============================================================================
 //  src/baselines/qlga.hpp — QL-GA
-//  論文 4 節基準方法 [5]（Li et al., J. Manuf. Syst. 2025）；參數見論文表 8
-//  論文表 8 之參數：交配率 0.80、突變率 0.30、學習率 0.70、折扣因子 0；N = 100
-//  所有基準方法與 GA+DDQN 共用同一 EPCP 解碼與終止點掃描（src/model/epcp.hpp，演算法 1），
-//  每次解碼計為一次評估；評估次數達 E_max 即停止（論文第 3 節、5.3 節）。
-//  以下為原實作之改編說明（論文 4 節「adapted」所指之內容）：
+//  Baseline method of Section 5 [5] (Li et al., J. Manuf. Syst. 2025); parameters in Table 8
+//  Table 8 parameters: crossover rate 0.80, mutation rate 0.30, learning rate 0.70, discount factor 0; N = 100
+//  All baselines share the same EPCP decoding and stopping-point scan as GA+DDQN (src/model/epcp.hpp, Algorithm 1);
+//  each decoding counts as one evaluation, and the run stops when the number of evaluations reaches E_max (Sections 4 and 5.3).
+//  Adaptations of the original method (what "adapted" refers to in the paper):
 //
-//  問題 / decoder / fitness：完全沿用 src/model/epcp.hpp
-//  終止條件：decode 次數預算（含初始族群），與 QL-PSO、GA+DDQN 相同 N=100、E_max 由執行參數指定
+//  Problem / decoder / fitness: src/model/epcp.hpp is used as is
+//  Termination: budget of decode calls (including the initial population); N = 100 as for QL-PSO and GA+DDQN, E_max given at run time
 //
-//  演算法（保留原作者流程）:
-//    - 20 個離散 state（[0,1] 每 0.05 一格），4 個 action：
+//  Algorithm (original procedure kept):
+//    - 20 discrete states ([0,1] in steps of 0.05), 4 actions:
 //        a1 TPX+Exchange, a2 TPX+Insertion, a3 PPX+Exchange, a4 PPX+Insertion
-//    - 每代以 greedy（平手隨機）選一個 action，整代子代都用該 action 產生
-//    - 父母均勻隨機選取；parent ∪ offspring 截斷取前 N（菁英保留）
-//    - state = discretize(oldBest / newBest)，reward = newBest − oldBest（原文 HV → best F）
-//    - 表格式 Q 更新
+//    - each generation selects one action greedily (random tie-breaking); all offspring of the generation use that action
+//    - parents are selected uniformly at random; parent ∪ offspring is truncated to the best N (elitism)
+//    - state = discretize(oldBest / newBest), reward = newBest − oldBest (HV in the original -> best F)
+//    - tabular Q update
 // ============================================================================
 #include "../model/epcp.hpp"
 #include <vector>
@@ -46,13 +46,13 @@ struct Individual {
 };
 
 struct Params {
-    // 預設值 = 論文表 8（案例 3、E_max = 10,000 調參所得，apps/run_tuning.cpp）
-    int    pop_size = 100;           // 族群規模 N
-    size_t max_decode_calls = 40000; // 評估預算 E_max
-    double pc = 0.80;                // 交配率
-    double pm = 0.30;                // 突變率
-    double alpha = 0.70;             // 學習率
-    double gamma = 0.00;             // 折扣因子
+    // default values = Table 8 (tuned on Case 3 with E_max = 10,000, apps/run_tuning.cpp)
+    int    pop_size = 100;           // population size N
+    size_t max_decode_calls = 40000; // evaluation budget E_max
+    double pc = 0.80;                // crossover rate
+    double pm = 0.30;                // mutation rate
+    double alpha = 0.70;             // learning rate
+    double gamma = 0.00;             // discount factor
 
 
 };
@@ -62,7 +62,7 @@ struct RunResult {
     vector<int> best_chromosome;
     DecodedSolution best_dec;
     vector<double> best_history;
-    vector<double> best_by_nfe;          // 每次評估後之目前最佳值（收斂曲線）
+    vector<double> best_by_nfe;          // current best value after each evaluation (convergence curve)
     array<array<double, QL_ACTION_COUNT>, QL_STATE_COUNT> qtable{};
     array<long long, QL_STATE_COUNT> state_visits{};
     array<long long, QL_ACTION_COUNT> action_counts{};
@@ -151,7 +151,7 @@ inline vector<int> ppxChild(const vector<int>& p1, const vector<int>& p2, const 
     vector<int> child; child.reserve(n);
     size_t i1 = 0, i2 = 0;
     for (int k = 0; k < n; ++k) {
-        // 取所選父代中第一個尚未使用的基因（等價於「取首元素後自兩父代刪除」）
+        // take the first unused gene among the selected parents (equivalent to "take the first element and delete it from both parents")
         const vector<int>& src = (mask[k] == 0) ? p1 : p2;
         size_t& idx = (mask[k] == 0) ? i1 : i2;
         while (idx < src.size() && used[src[idx]]) ++idx;
@@ -222,7 +222,7 @@ inline RunResult runOnce(const Params& p, unsigned seed) {
         if (x.dec.valid && x.dec.F > gbestF) {
             gbestF = x.dec.F; gbest = x; gbestGen = gen; gbestCall = calls;
         }
-        // 收斂曲線：每次評估記錄一次目前最佳值（論文圖 10、11）
+        // convergence curve: record the current best value after each evaluation (Figs. 10, 11)
         bestByNfe.push_back(gbestF);
         return x;
     };

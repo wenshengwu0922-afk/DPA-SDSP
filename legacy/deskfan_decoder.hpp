@@ -1,35 +1,35 @@
 #ifndef DESKFAN_DECODER_HPP
 #define DESKFAN_DECODER_HPP
 // =====================================================================
-//  桌扇拆卸序列規劃 — 逐步可行性解碼器
-//  對應論文式 (2-2)~(2-20)、(3-2)~(3-5)、(3-7)(3-9)(3-13)
+//  Desk fan disassembly sequence planning — step-by-step feasibility decoder
+//  Corresponds to Eqs. (2-2)~(2-20), (3-2)~(3-5), (3-7)(3-9)(3-13) of an earlier draft of the paper
 //
-//  【作業原子化】一項作業為一次實體動作，執行時其所轄之全部有效
-//    liaison 同時解除，作業時間、失敗機率與損傷傳遞均僅計一次；
-//    幾何可行性就整個 L_o(t) 判定。
+//  [Operation atomicity] An operation is one physical action; when it is executed, all of its valid
+//    liaisons are released at once, and the operation time, failure probability, and damage propagation are counted once;
+//    geometric feasibility is judged for the whole L_o(t).
 //
-//  【貫穿件處理】貫穿式連接件於 SMP 中設為其宿主零件之阻擋者，
-//    使解碼器自然於宿主之前選取連接件。
-//  【原子化規則之作用】本案例含共同端點非連接件之多 liaison 作業
-//    （葉片組、後網組、固定環 46、卡扣 47、彈簧 27），其某一宿主可能
-//    先於共同端點被選取；此時原子化規則負責一次解除該作業之全部
-//    liaison，確保作業時間與損傷僅計一次。
+//  [Through-connectors] A through-connector is set in SMP as a blocker of its host components,
+//    so the decoder naturally selects the connector before its hosts.
+//  [Effect of the atomicity rule] This case contains multi-liaison operations with a common non-connector end point
+//    (blade set, rear grille set, fixing ring 46, snap-fit 47, spring 27); one of their hosts may be selected
+//    before the common end point; the atomicity rule then releases all liaisons of that operation at once,
+//    so the operation time and damage are counted only once.
 //
-//  【加速版 (fast path)】
-//    decodePermutation() 現在呼叫 decodePermutationFast()，
-//    數學與浮點運算順序與原版完全相同（結果逐位元一致），只改資料結構：
-//      - 零件/liaison/作業集合改用 64-bit bitmask（NP=52, NL=63, NO=44 皆 ≤ 64）
-//      - SMP / SMN / SMD 預先轉成 bitmask，freeBody / blkN / blkD 由
-//        O(NP) 迴圈變成數個位元 AND
-//      - 每步只算一次「哪些作業被 DB 阻擋」，不再對每個零件重算
-//      - 挑選零件改為沿染色體順序找第一個可拆者（等價於原本先建完整可拆集合再挑）
-//      - stepEvaluate 以固定陣列取代 std::map / vector 動態配置
-//    原版保留為 decodePermutationRef()，可用 verify_deskfan_decoder.cpp 比對。
-//    若需強制使用原版：編譯時 #define DESKFAN_USE_REF_DECODER
+//  [Fast path]
+//    decodePermutation() now calls decodePermutationFast();
+//    the mathematics and the order of floating-point operations are identical to the original (bit-identical results); only the data structures differ:
+//      - component/liaison/operation sets use 64-bit bitmasks (NP=52, NL=63, NO=44, all <= 64)
+//      - SMP / SMN / SMD are converted to bitmasks in advance; freeBody / blkN / blkD change from
+//        O(NP) loops to a few bitwise ANDs
+//      - "which operations are blocked by DB" is computed once per step instead of for every component
+//      - the component is chosen as the first removable one along the chromosome order (equivalent to building the full removable set and then choosing)
+//      - stepEvaluate uses fixed arrays instead of dynamic std::map / vector allocation
+//    The original is kept as decodePermutationRef() for comparison.
+//    To force the original: #define DESKFAN_USE_REF_DECODER at compile time
 //
-//    注意：幾何/拓樸表（SMP、BLOCK_N/D、LIA 的端點/作業/方向）於第一次解碼時
-//    快取；若程式執行中修改這些資料，需呼叫 fastTables(true) 重建。
-//    Fl0、pi、Dm0、R、tBase、OPER、Wb、R_TIER 每次都即時讀取，可自由修改。
+//    Note: geometry/topology tables (SMP, BLOCK_N/D, end points/operations/directions of LIA) are cached at the first decoding;
+//    if these data are modified while the program runs, call fastTables(true) to rebuild them.
+//    Fl0, pi, Dm0, R, tBase, OPER, Wb, R_TIER are read on every call and can be modified freely.
 // =====================================================================
 #include "deskfan_data.h"
 #include <array>
@@ -48,21 +48,21 @@ using namespace deskfan;
 
 static_assert(NP <= 64 && NL <= 64 && NO <= 64, "bitmask fast decoder requires NP, NL, NO <= 64");
 
-// 解碼呼叫次數計數器 —— 論文 3.8 之運算資源上限依此計量
-// thread_local：多執行緒時各執行緒各自計數，避免 data race
+// Counter of decoding calls — the computational budget in Section 3.8 of the earlier draft is measured by it
+// thread_local: each thread keeps its own count when multi-threaded, avoiding data races
 inline std::uint64_t& decodeCounter(){ static thread_local std::uint64_t c=0; return c; }
 
-// ---- 模型開關（第四章「模型要素價值」分析用）----
-//  預設值 = 完整模型，運算與原版逐位元一致；只在單執行緒、無解碼進行中時修改
-//  phiMode : 0 = 式(2-8) 動態回饋（完整模型）
-//            1 = 靜態：式(2-8) 只用初始受損 δ_i^0（拆卸中累積之損傷不回饋到解除失敗率）
-//            2 = 確定性：φ ≡ 0（非破壞性解除只要幾何可行就必定成功）
-//  stopMode: 0 = 最佳終止點（完整模型）
-//            1 = 完全拆卸（k = n）
-//            2 = 終止於最後一個危害件（k = k_min；危害件位置由搜尋決定）
-//            3 = 最淺拆解：k = k_min，且目標值減去 M·k_min（M = 10·(ΣR_i+1)），
-//                使搜尋先把「取出危害件所需之拆卸件數」降到最少，再比利潤；
-//                回報之 F 含懲罰項，實際利潤請以 valueAtStop(X, X.kStar) 計算
+// ---- Model switches (for the "value of model elements" analysis in Chapter 4 of the earlier draft) ----
+//  default = full model, bit-identical to the original; modify only single-threaded with no decoding in progress
+//  phiMode : 0 = dynamic feedback of Eq. (2-8) (full model)
+//            1 = static: Eq. (2-8) uses only the initial damage δ_i^0 (damage accumulated during disassembly does not feed back into the release failure rate)
+//            2 = deterministic: φ ≡ 0 (non-destructive release always succeeds when geometrically feasible)
+//  stopMode: 0 = best stopping point (full model)
+//            1 = complete disassembly (k = n)
+//            2 = stop at the last hazardous component (k = k_min; its position is determined by the search)
+//            3 = shallowest disassembly: k = k_min and the objective minus M·k_min (M = 10·(ΣR_i+1)),
+//                so the search first minimizes the number of components removed to reach the hazardous component, then compares profit;
+//                the reported F includes the penalty; compute the actual profit with valueAtStop(X, X.kStar)
 struct ModelSwitch { int phiMode = 0; int stopMode = 0; };
 inline ModelSwitch& modelSwitch(){ static ModelSwitch s; return s; }
 
@@ -86,10 +86,10 @@ struct DecodedSolution {
 };
 
 // =====================================================================
-//  原版（參考實作）— 保持不變
+//  Original (reference implementation) — kept unchanged
 // =====================================================================
 
-// ---- 幾何層 式(2-3)(2-4)(2-5) ----
+// ---- Geometric layer, Eqs. (2-3)(2-4)(2-5) ----
 inline bool freeBody(int i,const State& S){
     for (int d=0;d<ND;++d){
         int s=0;
@@ -122,7 +122,7 @@ inline int blkD(int l,const State& S){
     return 1;
 }
 
-// L_o(t)：作業 o 當前仍有效之全部 liaison（含不與被拆零件相連者）
+// L_o(t): all currently valid liaisons of operation o (including those not connected to the removed component)
 inline std::vector<int> liaisonsOfOp(int o,const State& S){
     std::vector<int> ls;
     for (const auto& l : LIA) if (S.inLia[l.id] && l.op==o) ls.push_back(l.id);
@@ -139,14 +139,14 @@ inline std::vector<int> opOfPart(int i,const State& S){
     for (int o=1;o<=NO;++o) if (seen[o]) ops.push_back(o);
     return ops;
 }
-// 式(2-6) 作業層阻礙指標
+// Eq. (2-6): operation-level blocking indicator
 inline int ND_op(int o,const State& S){
     int x=0; for (int l:liaisonsOfOp(o,S)) x=std::max(x,blkN(l,S)); return x;
 }
 inline int DB_op(int o,const State& S){
     int x=0; for (int l:liaisonsOfOp(o,S)) x=std::max(x,blkD(l,S)); return x;
 }
-// 式(2-8)(2-9) 作業層非破壞失敗機率
+// Eqs. (2-8)(2-9): operation-level non-destructive failure probability
 inline double FR_op(int o,const State& S){
     const int pm = modelSwitch().phiMode;
     if (pm==2) return 0.0;
@@ -161,7 +161,7 @@ inline double FR_op(int o,const State& S){
     return 1.0-ps;
 }
 
-// 式(2-7) 可拆集合
+// Eq. (2-7): removable set
 inline std::vector<int> feasibleSet(const State& S){
     std::vector<int> om;
     for (int i=1;i<=NP;++i){
@@ -173,7 +173,7 @@ inline std::vector<int> feasibleSet(const State& S){
     return om;
 }
 
-// ---- 單步評估 式(2-8)~(2-15) ----
+// ---- Single-step evaluation, Eqs. (2-8)~(2-15) ----
 inline void stepEvaluate(int i,State& S,double& outCost,double& outVal,double& outPd){
     const auto ops = opOfPart(i,S);
     double cost = tBase(i);
@@ -224,7 +224,7 @@ inline void stepEvaluate(int i,State& S,double& outCost,double& outVal,double& o
     outCost=cost; outVal=val; outPd=PdPart;
 }
 
-// ---- 終止點掃描 式(3-3)~(3-5) ----
+// ---- Stopping-point scan, Eqs. (3-3)~(3-5) ----
 inline void scanStoppingPoint(DecodedSolution& X){
     const int n=(int)X.seq.size();
     if (n!=NP){ X.valid=false; X.F=-std::numeric_limits<double>::infinity(); return; }
@@ -253,7 +253,7 @@ inline void scanStoppingPoint(DecodedSolution& X){
     X.kStar=bk; X.F=best; X.valid=true;
 }
 
-// ---- 解碼主程序（原版）式(3-2) ----
+// ---- Main decoding procedure (original), Eq. (3-2) ----
 inline DecodedSolution decodePermutationRef(const std::vector<int>& chr){
     ++decodeCounter();
     DecodedSolution X;
@@ -290,12 +290,12 @@ inline DecodedSolution decodePermutationRef(const std::vector<int>& chr){
 }
 
 // =====================================================================
-//  加速版 — bitmask 實作（結果與原版逐位元一致）
+//  Fast path — bitmask implementation (bit-identical to the original)
 // =====================================================================
 namespace fastdec {
 
 inline std::uint64_t bitOf(int idx1){ return std::uint64_t(1) << (idx1-1); }   // 1-based → bit
-inline int popLowest(std::uint64_t& m){                                         // 回傳 1-based index
+inline int popLowest(std::uint64_t& m){                                         // returns a 1-based index
 #if defined(_MSC_VER) && !defined(__clang__)
     unsigned long idx; _BitScanForward64(&idx, m); m &= m-1; return int(idx)+1;
 #else
@@ -304,11 +304,11 @@ inline int popLowest(std::uint64_t& m){                                         
 }
 
 struct Tables {
-    std::array<std::array<std::uint64_t,NP+1>,ND> blkP{};   // blkP[d][i]: 擋住零件 i 往 d 方向移出之零件集合（不含 i）
-    std::array<std::array<std::uint64_t,NL+1>,ND> blkNm{};  // 已排除 e1,e2
-    std::array<std::array<std::uint64_t,NL+1>,ND> blkDm{};  // 已排除 e1,e2
+    std::array<std::array<std::uint64_t,NP+1>,ND> blkP{};   // blkP[d][i]: components blocking the removal of component i along d (excluding i)
+    std::array<std::array<std::uint64_t,NL+1>,ND> blkNm{};  // e1, e2 already excluded
+    std::array<std::array<std::uint64_t,NL+1>,ND> blkDm{};  // e1, e2 already excluded
     std::array<int,NO+1> opLiaCnt{};
-    std::array<std::array<int,NL>,NO+1> opLias{};           // 依 LIA 陣列順序（= 原版 liaisonsOfOp 順序）
+    std::array<std::array<int,NL>,NO+1> opLias{};           // in LIA array order (= liaisonsOfOp order of the original)
     std::array<std::uint64_t,NO+1> opLiaMask{};
     std::array<std::uint64_t,NP+1> partLiaMask{};
     std::array<int,NL+1> liaOp{};
@@ -336,7 +336,7 @@ struct Tables {
                 blkDm[d][l] = md & ex;
             }
         }
-        for (const auto& li : LIA){             // LIA 陣列順序
+        for (const auto& li : LIA){             // LIA array order
             const int o=li.op, l=li.id;
             liaOp[l]=o;
             opLias[o][opLiaCnt[o]++]=l;
@@ -349,11 +349,11 @@ struct Tables {
 
 inline const Tables& fastTablesImpl(bool rebuild){
     static Tables T = [](){ Tables t; t.build(); return t; }();
-    if (rebuild) T.build();   // 僅在單執行緒、無解碼進行中時呼叫
+    if (rebuild) T.build();   // call only single-threaded with no decoding in progress
     return T;
 }
 
-// 與原版 freeBody 等價（SMP 元素非負）
+// Equivalent to freeBody of the original (SMP entries are non-negative)
 inline bool freeBodyF(const Tables& T,int i,std::uint64_t inP){
     for (int d=0;d<ND;++d) if ((T.blkP[d][i] & inP)==0) return true;
     return false;
@@ -407,7 +407,7 @@ inline DecodedSolution decodePermutationFast(const std::vector<int>& chr){
     std::array<int,NL> lias{};
 
     for (int t=1;t<=NP;++t){
-        // ---- 本步被 DB 阻擋之作業集合（DB_op != 0）----
+        // ---- set of operations blocked by DB in this step (DB_op != 0) ----
         std::uint64_t blockedOps=0;
         for (int o=1;o<=NO;++o){
             std::uint64_t act = T.opLiaMask[o] & inL;
@@ -416,7 +416,7 @@ inline DecodedSolution decodePermutationFast(const std::vector<int>& chr){
                 if (blkDF(T,l,inP)){ blockedOps |= bitOf(o); break; }
             }
         }
-        // ---- 沿染色體順序找第一個可拆零件（等價於 feasibleSet + 挑選）----
+        // ---- find the first removable component along the chromosome order (equivalent to feasibleSet + selection) ----
         int pick=-1;
         for (int g:chr){
             if (g<1 || g>NP || !(inP & bitOf(g))) continue;
@@ -426,10 +426,10 @@ inline DecodedSolution decodePermutationFast(const std::vector<int>& chr){
         }
         if (pick<0) break;
 
-        // ---- 單步評估（與 stepEvaluate 相同運算順序）----
+        // ---- single-step evaluation (same order of operations as stepEvaluate) ----
         const std::uint64_t opsMask = opsOfPartF(T,pick,inL);
         int nOps=0;
-        { std::uint64_t m=opsMask; while (m) opList[nOps++]=popLowest(m); }   // 由小到大 = 原版 opOfPart 順序
+        { std::uint64_t m=opsMask; while (m) opList[nOps++]=popLowest(m); }   // ascending = opOfPart order of the original
 
         double cost = tBase(pick);
         double prodNoDestr = 1.0;
@@ -494,7 +494,7 @@ inline DecodedSolution decodePermutationFast(const std::vector<int>& chr){
 
         X.seq.push_back(pick); X.cost.push_back(cost); X.val.push_back(val); X.pdPart.push_back(PdPart);
 
-        // ---- 式(2-19)：移除零件，解除與其相連及已執行作業之全部 liaison ----
+        // ---- Eq. (2-19): remove the component and release all liaisons connected to it and of executed operations ----
         std::uint64_t doneLias=0;
         for (int m=0;m<nOps;++m) doneLias |= T.opLiaMask[opList[m]];
         inP &= ~bitOf(pick);
@@ -506,9 +506,9 @@ inline DecodedSolution decodePermutationFast(const std::vector<int>& chr){
     return X;
 }
 
-// ---- 給定終止點 k 之目標值 f(S_X, k)（式 (2-1)／(3-3)；與 scanStoppingPoint 相同算法）----
-//  用於「以簡化模型規劃、以完整模型評估」：同一排列之解碼序列只取決於幾何，
-//  故可直接以完整模型重新解碼後，於原計畫之 k 評估
+// ---- Objective value f(S_X, k) for a given stopping point k (Eq. (2-1)/(3-3); same computation as scanStoppingPoint) ----
+//  Used for "plan with the simplified model, evaluate with the full model": the decoded sequence of a permutation depends only on geometry,
+//  so it can be re-decoded with the full model and evaluated at the k of the original plan
 inline double valueAtStop(const DecodedSolution& X,int k){
     const int n=(int)X.seq.size();
     if (n!=NP || k<0 || k>n) return -std::numeric_limits<double>::infinity();
@@ -523,7 +523,7 @@ inline double valueAtStop(const DecodedSolution& X,int k){
     return f;
 }
 
-// ---- 對外介面：預設使用加速版 ----
+// ---- Public interface: the fast path is used by default ----
 inline DecodedSolution decodePermutation(const std::vector<int>& chr){
 #ifdef DESKFAN_USE_REF_DECODER
     return decodePermutationRef(chr);
@@ -532,7 +532,7 @@ inline DecodedSolution decodePermutation(const std::vector<int>& chr){
 #endif
 }
 
-// ---- 狀態指標 式(3-13) ----
+// ---- State indicators, Eq. (3-13) ----
 inline double idealNonHazardRUValue(){
     double v=0.0;
     for (int i=1;i<=NP;++i) if (PART[i-1].Haz==0) v += PART[i-1].R*R_TIER[RU];
@@ -550,7 +550,7 @@ inline double actualNonHazardRecoveryValue(const DecodedSolution& X){
     return v;
 }
 
-// ---- 算子評分 式(3-7)(3-9) ----
+// ---- Operator scoring, Eqs. (3-7)(3-9) ----
 inline std::vector<int> chromosomePositions(const std::vector<int>& chr){
     std::vector<int> pos(NP+1,-1);
     for (int p=0;p<(int)chr.size();++p) if (chr[p]>=1&&chr[p]<=NP) pos[chr[p]]=p;

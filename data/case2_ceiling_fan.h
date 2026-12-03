@@ -1,18 +1,18 @@
 #ifndef CASE2_CEILING_FAN_H
 #define CASE2_CEILING_FAN_H
 // =====================================================================
-//  案例 2：吊扇（論文表 6：n = 26、|L| = 26、|𝒪| = 18、H = {26}）
-//  資料來源：論文附錄 B（零件、liaison、作業與干涉資料）
-//  一項作業可含多條 liaison（例如貫穿式螺桿 11、12），執行時同時解除（公式 (11)）。
-//  符號對照（論文表 2 ↔ 程式欄位）
-//    零件 i     : R = R_i（回收價值基準）、Haz = 1 表 i ∈ H（危害性零件）、
-//                 Dm0 = δ_i⁰（初始受損機率）、tBase = τ_i^b（基礎移出時間）
-//    liaison l  : e1, e2 = E(l)、op = 所屬作業 o(l)、I_N = ν_l（可否非破壞）、
-//                 DN = D_l^N、DD = D_l^D（候選方向遮罩）、Fl0 = φ_l⁰、pi = π_l
-//    作業 o     : tND = τ_o^N、tD = τ_o^D（非破壞／破壞作業時間）
-//    干涉矩陣   : SMP[d][i][j] = Γ_ijd^P、SMN()[d][l][j] = Γ_ljd^N、SMD()[d][l][j] = Γ_ljd^D
-//    經濟參數   : Wb = w（單位時間拆卸成本）、R_TIER = (r₁, r₂, r₃, r₄) 對應 RU, RM, RC, DP
-//  三案例共用 w = 0.15、(r₁, r₂, r₃, r₄) = (1.00, 0.80, 0.60, −0.10)（論文 5.1 節）。
+//  Case 2: ceiling fan (Table 6: n = 26, |L| = 26, |𝒪| = 18, H = {26})
+//  Data source: Appendix B (components, liaisons, operations, and interference data)
+//  An operation may contain several liaisons (e.g., the through-bolts 11 and 12), released simultaneously (Eq. (11)).
+//  Notation (Table 2 <-> code fields)
+//    component i : R = R_i (base recovery value), Haz = 1 means i ∈ H (hazardous component),
+//                 Dm0 = δ_i⁰ (initial damage probability), tBase = τ_i^b (base removal time)
+//    liaison l  : e1, e2 = E(l), op = operation o(l), I_N = ν_l (non-destructive removal possible),
+//                 DN = D_l^N, DD = D_l^D (candidate direction masks), Fl0 = φ_l⁰, pi = π_l
+//    operation o : tND = τ_o^N, tD = τ_o^D (non-destructive / destructive operation time)
+//    interference : SMP[d][i][j] = Γ_ijd^P, SMN()[d][l][j] = Γ_ljd^N, SMD()[d][l][j] = Γ_ljd^D
+//    economics  : Wb = w (unit time disassembly cost), R_TIER = (r₁, r₂, r₃, r₄) for RU, RM, RC, DP
+//  All three cases use w = 0.15 and (r₁, r₂, r₃, r₄) = (1.00, 0.80, 0.60, −0.10) (Section 5.1).
 // =====================================================================
 #include <array>
 #include <vector>
@@ -22,17 +22,17 @@
 namespace case2_ceiling_fan {
 
 // ---------------------------------------------------------------------
-//  維度常數
+//  Dimension constants
 // ---------------------------------------------------------------------
-constexpr int NP = 26;   // 零件數 n
-constexpr int NL = 26;   // liaison 數
-constexpr int NO = 18;   // operation 數
-constexpr int ND = 6;    // 方向數
+constexpr int NP = 26;   // number of components n
+constexpr int NL = 26;   // number of liaisons
+constexpr int NO = 18;   // number of operations
+constexpr int ND = 6;    // number of directions
 
 enum Dir { XP=0, XM=1, YP=2, YM=3, ZP=4, ZM=5 };
 constexpr std::array<const char*,ND> DIR_NAME = {"X+","X-","Y+","Y-","Z+","Z-"};
 
-// 方向遮罩
+// Direction masks
 constexpr unsigned MASK_XP = 1u << XP;
 constexpr unsigned MASK_XM = 1u << XM;
 constexpr unsigned MASK_YP = 1u << YP;
@@ -50,9 +50,9 @@ constexpr unsigned MASK_NONE = 0u;
 enum Tier { RU=0, RM=1, RC=2, DP=3 };
 
 // ---------------------------------------------------------------------
-//  論文表 B.1：吊扇零件資料
-//  tBase = liaison 解除後「額外」本體移出時間。
-//  若 connector 的解除作業已同時完成零件移出，tBase 設為 0，避免重複計時。
+//  Table B.1: ceiling fan component data
+//  tBase = "additional" body removal time after the liaisons are released.
+//  If the release operation of a connector already removes the component, tBase is set to 0 to avoid double counting.
 // ---------------------------------------------------------------------
 struct Part {
     int id;
@@ -67,39 +67,39 @@ struct Part {
 
 inline std::array<Part,NP> PART = {{
 // id  name              material      mass     R    Haz  Dm0   tBase
-    { 1,"平衡吊架",         "鋼",          200.0,  80.0,0, 0.12, 3.0 },
-    { 2,"半球掛勾",         "鋼",          150.0,  60.0,0, 0.12, 2.5 },
-    { 3,"裝飾蓋",           "鋼板",        180.0,  70.0,0, 0.15, 2.8 },
-    { 4,"吊管",             "鋼管",        400.0, 150.0,0, 0.10, 4.0 },
-    { 5,"叉銷1",            "鋼",           15.0,   5.0,0, 0.15, 0.0 }, // connector: operation 已含移出
-    { 6,"叉銷2",            "鋼",           15.0,   5.0,0, 0.15, 0.0 }, // connector
-    { 7,"外殼1",            "鋁/鋼板",      500.0,  72.0,0, 0.10, 6.5 }, // 中段終止點校準
-    { 8,"螺絲1",            "鋼",           10.0,   3.0,0, 0.18, 0.0 }, // connector
-    { 9,"螺絲2",            "鋼",           10.0,   3.0,0, 0.18, 0.0 }, // connector
-    {10,"馬達殼1",          "鋁",          600.0, 82.0,0, 0.10, 7.5 }, // 中段終止點校準
-    {11,"螺桿3",            "鋼",           30.0,   8.0,0, 0.18, 0.0 }, // connector
-    {12,"螺桿4",            "鋼",           30.0,   8.0,0, 0.18, 0.0 }, // connector
-    {13,"定子1(銅繞組)",    "銅",         1200.0, 245.0,0, 0.15, 9.0 }, // 中段終止點校準
-    {14,"定子2",            "矽鋼",       1500.0, 160.0,0, 0.12, 9.0 }, // 中段終止點校準
-    {15,"螺帽1",            "鋼",            8.0,   2.0,0, 0.18, 0.0 }, // connector
-    {16,"螺帽2",            "鋼",            8.0,   2.0,0, 0.18, 0.0 }, // connector
-    {17,"馬達殼2",          "鋁",          600.0, 82.0,0, 0.10, 7.5 }, // 中段終止點校準
-    {18,"外殼2",            "鋁/鋼板",      500.0, 105.0,0, 0.10, 8.5 },
-    {19,"螺絲5",            "鋼",           12.0,   4.0,0, 0.15, 0.0 }, // connector
-    {20,"螺絲6",            "鋼",           12.0,   4.0,0, 0.15, 0.0 }, // connector
-    {21,"螺絲7",            "鋼",           12.0,   4.0,0, 0.15, 0.0 }, // connector
-    {22,"扇葉1",            "木/塑膠",      400.0, 58.0,0, 0.20, 8.5 },
-    {23,"扇葉2",            "木/塑膠",      400.0, 58.0,0, 0.20, 8.5 },
-    {24,"扇葉3",            "木/塑膠",      400.0, 58.0,0, 0.20, 8.5 },
-    {25,"開關蓋1",          "塑膠",         100.0,  22.0,0, 0.18, 4.5 },
-    {26,"開關蓋2(含電容)",  "塑膠",          80.0,  40.0,1, 0.18, 2.0 },
+    { 1,"Balance hanger bracket",          "Steel",                    200.0,  80.0,0, 0.12, 3.0 },
+    { 2,"Hemispherical hook",              "Steel",                    150.0,  60.0,0, 0.12, 2.5 },
+    { 3,"Decorative canopy",               "Steel sheet",              180.0,  70.0,0, 0.15, 2.8 },
+    { 4,"Downrod",                         "Steel tube",               400.0, 150.0,0, 0.10, 4.0 },
+    { 5,"Clevis pin 1",                    "Steel",                     15.0,   5.0,0, 0.15, 0.0 }, // connector: the operation includes the removal
+    { 6,"Clevis pin 2",                    "Steel",                     15.0,   5.0,0, 0.15, 0.0 }, // connector
+    { 7,"Housing 1",                       "Aluminum/steel sheet",     500.0,  72.0,0, 0.10, 6.5 }, // calibrated for an intermediate stopping point
+    { 8,"Screw 1",                         "Steel",                     10.0,   3.0,0, 0.18, 0.0 }, // connector
+    { 9,"Screw 2",                         "Steel",                     10.0,   3.0,0, 0.18, 0.0 }, // connector
+    {10,"Motor housing 1",                 "Aluminum",                 600.0, 82.0,0, 0.10, 7.5 }, // calibrated for an intermediate stopping point
+    {11,"Bolt 3",                          "Steel",                     30.0,   8.0,0, 0.18, 0.0 }, // connector
+    {12,"Bolt 4",                          "Steel",                     30.0,   8.0,0, 0.18, 0.0 }, // connector
+    {13,"Stator 1 (copper winding)",       "Copper",                  1200.0, 245.0,0, 0.15, 9.0 }, // calibrated for an intermediate stopping point
+    {14,"Stator 2",                        "Silicon steel",           1500.0, 160.0,0, 0.12, 9.0 }, // calibrated for an intermediate stopping point
+    {15,"Nut 1",                           "Steel",                      8.0,   2.0,0, 0.18, 0.0 }, // connector
+    {16,"Nut 2",                           "Steel",                      8.0,   2.0,0, 0.18, 0.0 }, // connector
+    {17,"Motor housing 2",                 "Aluminum",                 600.0, 82.0,0, 0.10, 7.5 }, // calibrated for an intermediate stopping point
+    {18,"Housing 2",                       "Aluminum/steel sheet",     500.0, 105.0,0, 0.10, 8.5 },
+    {19,"Screw 5",                         "Steel",                     12.0,   4.0,0, 0.15, 0.0 }, // connector
+    {20,"Screw 6",                         "Steel",                     12.0,   4.0,0, 0.15, 0.0 }, // connector
+    {21,"Screw 7",                         "Steel",                     12.0,   4.0,0, 0.15, 0.0 }, // connector
+    {22,"Blade 1",                         "Wood/plastic",             400.0, 58.0,0, 0.20, 8.5 },
+    {23,"Blade 2",                         "Wood/plastic",             400.0, 58.0,0, 0.20, 8.5 },
+    {24,"Blade 3",                         "Wood/plastic",             400.0, 58.0,0, 0.20, 8.5 },
+    {25,"Switch cover 1",                  "Plastic",                  100.0,  22.0,0, 0.18, 4.5 },
+    {26,"Switch cover 2 (with capacitor)", "Plastic",                   80.0,  40.0,1, 0.18, 2.0 },
 }};
 
 inline double tBase(int i) { return PART[i-1].tBase; }
 
 // ---------------------------------------------------------------------
-//  論文表 B.2：吊扇 liaison 資料
-//  op: 該 liaison 所屬實體 operation。多條 liaison 可共用同一 op。
+//  Table B.2: ceiling fan liaison data
+//  op: the physical operation to which the liaison belongs. Several liaisons may share the same op.
 // ---------------------------------------------------------------------
 struct Liaison {
     int id, e1, e2, op;
@@ -111,73 +111,73 @@ struct Liaison {
 
 inline std::array<Liaison,NL> LIA = {{
 // id e1 e2 op type       I_N   D^N                         D^D                         Fl0  pi
-    { 1, 1, 2, 1,"壓緊",     1, MASK_YP,                    MASK_XZ,                    0.24,0.20 },
-    { 2, 1, 3, 2,"卡扣",     1, MASK_Y,                     MASK_XZ|MASK_YM,            0.14,0.10 },
-    { 3, 2, 5, 3,"插銷",     1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
-    { 4, 4, 5, 3,"插銷",     1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
-    { 5, 4, 6, 4,"插銷",     1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
-    { 6, 6, 7, 4,"插銷",     1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
-    { 7, 6,13, 4,"插銷",     1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
-    { 8, 7,10,18,"卡扣",     1, MASK_Y,                     MASK_XZ,                    0.16,0.20 },
-    { 9, 7,11,12,"貫穿螺栓", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
-    {10, 7,12,13,"貫穿螺栓", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
-    {11, 8,11, 5,"螺栓",     1, MASK_YP,                    MASK_XZ,                    0.20,0.15 },
-    {12, 9,12, 7,"螺栓",     1, MASK_YP,                    MASK_XZ,                    0.20,0.15 },
-    {13,10,14, 9,"孔軸",     1, MASK_Y,                     MASK_XZ,                    0.20,0.30 },
-    {14,11,15, 6,"螺帽",     1, MASK_YM,                    MASK_XZ,                    0.20,0.15 },
-    {15,11,18,12,"貫穿螺栓", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
-    {16,12,16, 8,"螺帽",     1, MASK_YM,                    MASK_XZ,                    0.20,0.15 },
-    {17,12,18,13,"貫穿螺栓", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
-    {18,13,25,11,"螺紋",     1, MASK_Y,                     MASK_YM,                    0.20,0.25 },
-    {19,14,17,10,"孔軸",     1, MASK_Y,                     MASK_XZ,                    0.20,0.30 },
-    {20,17,19,14,"插銷",     1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
-    {21,17,20,15,"插銷",     1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
-    {22,17,21,16,"插銷",     1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
-    {23,19,22,14,"插銷",     1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
-    {24,20,23,15,"插銷",     1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
-    {25,21,24,16,"插銷",     1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
-    {26,25,26,17,"卡扣",     1, MASK_Y,                     MASK_YM,                    0.12,0.15 },
+    { 1, 1, 2, 1,"Clamped",      1, MASK_YP,                    MASK_XZ,                    0.24,0.20 },
+    { 2, 1, 3, 2,"Snap-fit",     1, MASK_Y,                     MASK_XZ|MASK_YM,            0.14,0.10 },
+    { 3, 2, 5, 3,"Pin",          1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
+    { 4, 4, 5, 3,"Pin",          1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
+    { 5, 4, 6, 4,"Pin",          1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
+    { 6, 6, 7, 4,"Pin",          1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
+    { 7, 6,13, 4,"Pin",          1, MASK_ZP,                    MASK_Z,                     0.12,0.10 },
+    { 8, 7,10,18,"Snap-fit",     1, MASK_Y,                     MASK_XZ,                    0.16,0.20 },
+    { 9, 7,11,12,"Through-bolt", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
+    {10, 7,12,13,"Through-bolt", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
+    {11, 8,11, 5,"Bolt",         1, MASK_YP,                    MASK_XZ,                    0.20,0.15 },
+    {12, 9,12, 7,"Bolt",         1, MASK_YP,                    MASK_XZ,                    0.20,0.15 },
+    {13,10,14, 9,"Shaft-hole",   1, MASK_Y,                     MASK_XZ,                    0.20,0.30 },
+    {14,11,15, 6,"Nut",          1, MASK_YM,                    MASK_XZ,                    0.20,0.15 },
+    {15,11,18,12,"Through-bolt", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
+    {16,12,16, 8,"Nut",          1, MASK_YM,                    MASK_XZ,                    0.20,0.15 },
+    {17,12,18,13,"Through-bolt", 1, MASK_Y,                     MASK_XZ,                    0.20,0.15 },
+    {18,13,25,11,"Thread",       1, MASK_Y,                     MASK_YM,                    0.20,0.25 },
+    {19,14,17,10,"Shaft-hole",   1, MASK_Y,                     MASK_XZ,                    0.20,0.30 },
+    {20,17,19,14,"Pin",          1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
+    {21,17,20,15,"Pin",          1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
+    {22,17,21,16,"Pin",          1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
+    {23,19,22,14,"Pin",          1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
+    {24,20,23,15,"Pin",          1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
+    {25,21,24,16,"Pin",          1, MASK_YM,                    MASK_YM,                    0.12,0.12 },
+    {26,25,26,17,"Snap-fit",     1, MASK_Y,                     MASK_YM,                    0.12,0.15 },
 }};
 
 // ---------------------------------------------------------------------
-//  論文表 B.2：吊扇作業資料（τ_o^N、τ_o^D）
-//  同一 operation 的時間只計一次；所屬 liaison 由 LIA[].op 決定。
+//  Table B.2: ceiling fan operation data (τ_o^N, τ_o^D)
+//  The time of an operation is counted once; its liaisons are given by LIA[].op.
 // ---------------------------------------------------------------------
 struct Operation { int id; const char* name; double tND, tD; };
 inline std::array<Operation,NO> OPER = {{
     { 1,"L1-2",    20.0,  40.0 },
     { 2,"L1-3",    15.0,  30.0 },
-    { 3,"銷5",      25.0,  60.0 },
-    { 4,"銷6",      30.0,  70.0 },
+    { 3,"Pin 5",      25.0,  60.0 },
+    { 4,"Pin 6",      30.0,  70.0 },
     { 5,"L8-11",   20.0,  90.0 },
     { 6,"L11-15",  20.0,  90.0 },
     { 7,"L9-12",   20.0,  90.0 },
     { 8,"L12-16",  20.0,  90.0 },
     { 9,"L10-14", 217.8, 580.8 }, // Trial 02: baseline +10%
-    {10,"L14-17", 198.0, 528.0 }, // 深層馬達區拆卸較費時
-    {11,"L13-25", 132.0, 352.0 }, // 深層拆卸作業
-    {12,"螺桿11",  176.0, 440.0 }, // 深層拆卸作業
-    {13,"螺桿12",  176.0, 440.0 }, // 深層拆卸作業
-    {14,"銷19",      25.0,  60.0 },
-    {15,"銷20",      25.0,  60.0 },
-    {16,"銷21",      25.0,  60.0 },
+    {10,"L14-17", 198.0, 528.0 }, // removal in the deep motor area takes longer
+    {11,"L13-25", 132.0, 352.0 }, // deep disassembly operation
+    {12,"Bolt 11",  176.0, 440.0 }, // deep disassembly operation
+    {13,"Bolt 12",  176.0, 440.0 }, // deep disassembly operation
+    {14,"Pin 19",      25.0,  60.0 },
+    {15,"Pin 20",      25.0,  60.0 },
+    {16,"Pin 21",      25.0,  60.0 },
     {17,"L25-26",  15.0,  30.0 },
-    {18,"L7-10",  110.0, 220.0 }, // 深層馬達區拆卸較費時
+    {18,"L7-10",  110.0, 220.0 }, // removal in the deep motor area takes longer
 }};
 
 // ---------------------------------------------------------------------
-//  資料說明（原始註記）：部分體積大或位置深之零件，其 R 與 τ^b 經適度調整；
-//  幾何、危害性、liaison、φ⁰ 與 π 未調整。
-//  經濟參數（論文 5.1 節，三案例相同）
+//  Data note: R and τ^b of some large or deeply located components were moderately adjusted;
+//  geometry, hazard, liaisons, φ⁰ and π were not adjusted.
+//  Economic parameters (Section 5.1, identical for the three cases)
 // ---------------------------------------------------------------------
-inline double Wb = 0.15; // w：單位時間拆卸成本
-inline std::array<double,4> R_TIER = {1.00,0.80,0.60, -0.10}; // 三案例共用：RU, RM, RC, DP
+inline double Wb = 0.15; // w: unit time disassembly cost
+inline std::array<double,4> R_TIER = {1.00,0.80,0.60, -0.10}; // shared by the three cases: RU, RM, RC, DP
 
 // ---------------------------------------------------------------------
-//  Liaison 空間干涉矩陣 Γ^N / Γ^D：稀疏輸入
+//  Liaison interference matrices Γ^N / Γ^D: sparse input
 // ---------------------------------------------------------------------
 struct Block { int liaison; unsigned dirMask; int blocker; };
-// 論文表 B.4：非破壞性拆卸干涉關係 Γ^N（稀疏輸入）
+// Table B.4: non-destructive disassembly interference Γ^N (sparse input)
 inline std::array<Block,22> BLOCK_N = {{
     {13,MASK_YP, 7}, {13,MASK_YM,17}, {13,MASK_YM,13}, {13,MASK_YM,18},
     {19,MASK_YP,10}, {19,MASK_YP, 7}, {19,MASK_YM,18},
@@ -188,8 +188,8 @@ inline std::array<Block,22> BLOCK_N = {{
     { 8,MASK_YM,13}, { 8,MASK_YM,14}, { 8,MASK_YM,17}, { 8,MASK_YM,18}
 }};
 
-// 目前案例破壞性解除無額外外部阻擋。空陣列避免 sentinel liaison=0 造成負索引。
-// 破壞性拆卸干涉關係 Γ^D：本案例無阻擋（故附錄 B 無對應表）
+// In this case destructive release has no additional external blocking. The empty array avoids a negative index from the sentinel liaison = 0.
+// Destructive disassembly interference Γ^D: no blocking in this case (so Appendix B has no corresponding table)
 inline constexpr std::array<Block,0> BLOCK_D = {};
 
 using LiaMat = std::array<std::array<std::array<int,NP>,NL>,ND>;
@@ -207,9 +207,9 @@ inline LiaMat buildLiaMat(const Block* blk, int n) {
 inline const LiaMat& SMN() { static LiaMat m=buildLiaMat(BLOCK_N.data(),(int)BLOCK_N.size()); return m; }
 inline const LiaMat& SMD() { static LiaMat m=buildLiaMat(BLOCK_D.data(),(int)BLOCK_D.size()); return m; }
 
-// 零件空間干涉矩陣 SMP[d][i][j] = 1 表零件 j 阻礙零件 i 沿方向 d 移出
-// 2026-09-21：依最新六方向 SIMM 表更新；其餘 fan_data 參數不變。
-// 論文表 B.3：零件移出干涉關係 Γ^P
+// Component interference matrix: SMP[d][i][j] = 1 means component j blocks the removal of component i along direction d
+// Based on the six-direction SIMM table; the other parameters are unchanged.
+// Table B.3: component removal interference Γ^P
 constexpr std::array<std::array<std::array<int,NP>,NP>,ND> SMP = {{
 // ---- d=0 : X+ ----
 {{
@@ -388,7 +388,7 @@ constexpr std::array<std::array<std::array<int,NP>,NP>,ND> SMP = {{
 }};
 
 // ---------------------------------------------------------------------
-//  衍生結構
+//  Derived structures
 // ---------------------------------------------------------------------
 inline std::vector<std::vector<int>> buildIncidence() {
     std::vector<std::vector<int>> inc(NP+1);

@@ -1,16 +1,16 @@
-"""scripts/table_tuning.py — 論文 5.2 節參數調整之確認階段、表 8
+"""scripts/table_tuning.py — confirmation stage of the parameter tuning (Section 5.2) and Table 8
 
-用法
+Usage
     python scripts/table_tuning.py results/case3_desk_fan/tuning [--budget 10000]
 
-程序（五個方法相同，見 apps/run_tuning.cpp）
-  階段 1 篩選：網格搜尋，seeds 1001–1010，依平均值排序
-  階段 2 確認：篩選前 5 名以 seeds 2001–2030 重新執行
-    * Friedman 檢定（seed 為區組，5 組參數為處理）
-    * Friedman p < 0.05 時，平均值最高者與其餘 4 組做 Wilcoxon 符號等級檢定（雙尾、依 seed 配對），
-      以 Holm 法校正；否則 p 值欄記為「—」
-    * 確認階段平均值最高者為選定參數（表 8）
-輸出：<資料夾>/tuning_B<E>_tables.md、tuning_B<E>_selected.csv
+Procedure for the baselines (see apps/run_tuning.cpp)
+  Stage 1 screening: grid search, seeds 1001–1010, ranked by mean
+  Stage 2 confirmation: the top 5 screening configurations are rerun with seeds 2001–2030
+    * Friedman test (seeds are blocks, the 5 configurations are treatments)
+    * if Friedman p < 0.05, the highest-mean configuration is compared with the other 4 by the Wilcoxon signed-rank test (two-sided, paired by seed),
+      with Holm adjustment; otherwise the p value column shows "—"
+    * the configuration with the highest confirmation mean is selected (Table 8)
+Output: <folder>/tuning_B<E>_tables.md, tuning_B<E>_selected.csv
 """
 import argparse
 from pathlib import Path
@@ -20,7 +20,7 @@ import pandas as pd
 from stats_common import METHOD_LABEL, METHOD_ORDER, fmt_p, friedman_p, holm, wilcoxon_p
 
 STAGES = {"GA_DDQN": ["s1a", "s1b"], "QL_PSO": ["s1a", "s1b"], "QL_GA": ["grid"], "DMACO": ["grid"], "MBO_QL": ["grid"]}
-STAGE_LABEL = {"grid": "完整網格", "s1a": "1a 搜尋參數", "s1b": "1b 學習參數"}
+STAGE_LABEL = {"grid": "full grid", "s1a": "1a search parameters", "s1b": "1b learning parameters"}
 
 
 def main():
@@ -29,10 +29,10 @@ def main():
     ap.add_argument("--budget", type=int, default=10000)
     a = ap.parse_args()
     folder, B = Path(a.folder), a.budget
-    md, sel = [f"# 參數調整結果（案例 3、E_max = {B:,}）", ""], []
+    md, sel = [f"# Parameter tuning results (Case 3, E_max = {B:,})", ""], []
 
-    # 篩選階段組數
-    md += ["## 階段 1　網格篩選（seeds 1001–1010）", "", "| 方法 | 階段 | 組數 | 第 1 名平均值 |", "|---|---|---:|---:|"]
+    # number of configurations in the screening stage
+    md += ["## Stage 1  Grid screening (seeds 1001–1010)", "", "| Method | Stage | Configurations | Rank-1 mean |", "|---|---|---:|---:|"]
     for m in METHOD_ORDER:
         for st in STAGES[m]:
             f = folder / f"{m}_{st}_B{B}_ranked.csv"
@@ -41,7 +41,7 @@ def main():
                 md.append(f"| {METHOD_LABEL[m]} | {STAGE_LABEL[st]} | {len(r):,} | {r.Mean.iloc[0]:.3f} |")
     md.append("")
 
-    # 確認階段
+    # confirmation stage
     for m in METHOD_ORDER:
         f = folder / f"{m}_confirm_B{B}_runs.csv"
         if not f.exists():
@@ -50,14 +50,14 @@ def main():
         params = [c for c in d.columns if c not in ("ScreenRank", "Key", "Seed", "BestF", "kStar", "ConvCall")]
         P = d.pivot(index="Seed", columns="Key", values="BestF")
         info = d.drop_duplicates("Key").set_index("Key")
-        P = P[info.sort_values("ScreenRank").index]                       # 同分時依篩選名次
+        P = P[info.sort_values("ScreenRank").index]                       # ties follow the screening rank
         mean = P.mean().round(10).sort_values(ascending=False, kind="stable")
         best = mean.index[0]
         p_fr = friedman_p(P)
         others = [k for k in mean.index if k != best]
         padj = dict(zip(others, holm([wilcoxon_p(P[k], P[best]) for k in others]))) if p_fr == p_fr and p_fr < 0.05 else {}
-        md += [f"## 階段 2　確認：{METHOD_LABEL[m]}（seeds 2001–2030）", "",
-               "| 篩選名次 | " + " | ".join(params) + " | Mean | Std | Best | p 值 |",
+        md += [f"## Stage 2  Confirmation: {METHOD_LABEL[m]} (seeds 2001–2030)", "",
+               "| Screening rank | " + " | ".join(params) + " | Mean | Std | Best | p value |",
                "|---:|" + "---:|" * len(params) + "---:|---:|---:|---:|"]
         for k in mean.index:
             row = info.loc[k]
@@ -68,10 +68,10 @@ def main():
              "ConfirmMean": P[best].mean(), "ConfirmStd": P[best].std(ddof=1), "Friedman_p": p_fr}
         sel.append(s)
 
-    md += ["## 選定參數（表 8）", ""]
+    md += ["## Selected parameters (Table 8)", ""]
     for s in sel:
         ps = ", ".join(f"{k} = {v:g}" for k, v in s.items() if k not in ("Method", "ScreenRank", "ConfirmMean", "ConfirmStd", "Friedman_p"))
-        md.append(f"- **{METHOD_LABEL[s['Method']]}**：{ps}（篩選第 {s['ScreenRank']} 名；確認平均 {s['ConfirmMean']:.3f}）")
+        md.append(f"- **{METHOD_LABEL[s['Method']]}**: {ps} (screening rank {s['ScreenRank']}; confirmation mean {s['ConfirmMean']:.3f})")
     out = folder / f"tuning_B{B}_tables.md"
     out.write_text("\n".join(md) + "\n", encoding="utf-8")
     pd.DataFrame(sel).to_csv(folder / f"tuning_B{B}_selected.csv", index=False)

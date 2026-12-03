@@ -1,38 +1,39 @@
 // =============================================================================
-//  apps/run_tuning.cpp — 論文 5.2 節：基準方法之參數調整（表 8；亦可對 GA+DDQN 執行，作為補充檢查）
+//  apps/run_tuning.cpp — Section 5.2: parameter tuning of the baselines (Table 8)
+//  The GA_DDQN option is not used for the reported results; the GA+DDQN parameters in Table 7 come from
+//  legacy/deskfan_tune_7s2a.cpp.
 //
-//  五個方法使用同一套程序：
-//    共同條件  案例 3（電風扇）、E_max = 10,000、族群規模 100
-//    階段 1 篩選  網格搜尋；每組參數以 seeds 1001–1010 各執行一次，依平均目標值排序
-//                平均值相同時依序比較：失敗次數（F < 371）少、達 BKS 次數多、平均收斂評估次數少
-//      ‧ 完整網格 ≤ 2,500 組：一次執行完整網格（QL-GA、DMACO、MBO-QL）
-//      ‧ 完整網格 > 2,500 組：分兩組依序執行完整網格（QL-PSO、GA+DDQN）
-//          1a 搜尋參數：學習參數固定於預設值
-//          1b 學習參數：搜尋參數固定於 1a 之第 1 名
-//    階段 2 確認  篩選之前 5 名改以 seeds 2001–2030 各執行一次（不與篩選及其他實驗重疊），
-//                以 scripts/table_tuning.py 做 Friedman 檢定，顯著時以 Wilcoxon 符號等級檢定
-//                （雙尾、Holm 校正）比較平均值最高者與其餘 4 組；平均值最高者為選定參數（表 8）。
+//  Procedure:
+//    Common setting  Case 3 (desk fan), E_max = 10,000, population size 100
+//    Stage 1 screening  grid search; each configuration is run once per seed 1001–1010 and ranked by mean objective value
+//                ties in the mean are broken by: fewer failures (F < 371), more BKS hits, fewer mean evaluations to convergence
+//      - full grid <= 2,500 configurations: the full grid is run at once (QL-GA, DMACO, MBO-QL)
+//      - full grid  > 2,500 configurations: two full grids are run in sequence (QL-PSO, GA+DDQN)
+//          1a search parameters: learning parameters fixed at their default values
+//          1b learning parameters: search parameters fixed at the rank-1 configuration of 1a
+//    Stage 2 confirmation  the top 5 screening configurations are rerun once per seed 2001–2030 (no overlap with screening or other experiments);
+//                scripts/table_tuning.py applies the Friedman test and, if significant, Wilcoxon signed-rank tests
+//                (two-sided, Holm-adjusted) between the highest-mean configuration and the other 4; the highest mean is selected (Table 8).
 //
-//  候選參數（組數）
-//    GA+DDQN  1a  p_c 6 × p_m 7 × n_T 4 × Δ_s 5 = 840（重複解檢查為演算法結構 Step 3，固定啟用；
-//                 results 內之 GA_DDQN_s1a 資料另含重複解檢查關閉之 840 組，由先前版本產生）
-//                 （1a 時學習參數固定於 p_ls = 1、γ = 0.5、α = 10⁻³、ε₀ = 0.5、ε_min = 0.05、h = 100）
+//  Candidate parameters (number of configurations)
+//    GA+DDQN  1a  p_c 6 × p_m 7 × n_T 4 × Δ_s 5 = 840 (the duplicate check is part of the algorithm, Step 3, and always enabled)
+//                 (in 1a the learning parameters are fixed at p_ls = 1, γ = 0.5, α = 10⁻³, ε₀ = 0.5, ε_min = 0.05, h = 100)
 //             1b  p_ls 3 × γ 3 × α 3 × ε₀ 3 × ε_min 3 × h 3 = 729
-//                 （B = 32、M = 20,000、C_syn = 100、n_h = 64、λ_max = 12、η = 0.96 固定）
-//    QL-PSO   1a  K 9 × 交換率 8 × gbest OX 比例 5 × 合併去重 2 = 720（α、γ、ε 固定於原文值 0.01、0.9、0.3）
+//                 (B = 32, M = 20,000, C_syn = 100, n_h = 64, λ_max = 12, η = 0.96 fixed)
+//    QL-PSO   1a  K 9 × exchange rate 8 × gbest OX ratio 5 × merge dedupe 2 = 720 (α, γ, ε fixed at the original values 0.01, 0.9, 0.3)
 //             1b  α 8 × γ 6 × ε 8 = 384
 //    QL-GA        p_c 6 × p_m 6 × α 6 × γ 6 = 1,296
-//    DMACO        (α, β) 4 × 全域蒸發 γ 4 × 局部蒸發 ρ 4 × 門檻排程 4 × ω 3 = 768
-//    MBO-QL       變體 2 × (k, x) 14 × m 3 × α 3 × γ 4 × q0 2 = 2,016，另加原文設定 6 組 = 2,022
+//    DMACO        (α, β) 4 × global evaporation γ 4 × local evaporation ρ 4 × threshold schedule 4 × ω 3 = 768
+//    MBO-QL       variant 2 × (k, x) 14 × m 3 × α 3 × γ 4 × q0 2 = 2,016, plus 6 original-paper settings = 2,022
 //
-//  用法    run_tuning_case3 [method=all] [E_max=10000] [threads=4]
+//  Usage   run_tuning_case3 [method=all] [E_max=10000] [threads=4]
 //          method ∈ {all, GA_DDQN, QL_PSO, QL_GA, DMACO, MBO_QL}
-//          run_tuning_case3 <method> list      只列出階段 1（或 1a）之候選參數
-//  輸出    results/<案例>/tuning/<方法>_<階段>_B<E>_runs.csv     階段 = grid、s1a、s1b
-//                               <方法>_<階段>_B<E>_summary.csv  每組參數一列（完成即寫入，中斷後重跑會續接）
-//                               <方法>_<階段>_B<E>_ranked.csv   依平均值排序
-//                               <方法>_confirm_B<E>_runs.csv    階段 2：前 5 名 × 30 seeds
-//          python scripts/table_tuning.py results/<案例>/tuning   產生確認階段之檢定表與表 8
+//          run_tuning_case3 <method> list      only list the candidates of stage 1 (or 1a)
+//  Output  results/<case>/tuning/<method>_<stage>_B<E>_runs.csv     stage = grid, s1a, s1b
+//                               <method>_<stage>_B<E>_summary.csv  one row per configuration (written on completion; an interrupted run resumes)
+//                               <method>_<stage>_B<E>_ranked.csv   sorted by mean
+//                               <method>_confirm_B<E>_runs.csv    stage 2: top 5 × 30 seeds
+//          python scripts/table_tuning.py results/<case>/tuning   produces the confirmation tests and Table 8
 // =============================================================================
 #include "../src/gaddqn/ga_ddqn.hpp"
 #include "../src/baselines/qlpso.hpp"
@@ -49,9 +50,9 @@ using namespace dpa;
 namespace fs = std::filesystem;
 
 constexpr int TOP_CONFIRM = 5;
-constexpr double FAIL_F = 371.0;        // 失敗門檻（與消融分析相同，5.4 節）
-constexpr double BKS_F  = 373.78992;    // 案例 3 之 BKS（表 6：373.7899）
-inline std::vector<unsigned> confirmSeeds() { return exp::seedRange(2001, 30); }   // 5.2 節確認階段
+constexpr double FAIL_F = 371.0;        // failure threshold (same as the ablation analysis, Section 5.4)
+constexpr double BKS_F  = 373.78992;    // BKS of Case 3 (Table 6: 373.7899)
+inline std::vector<unsigned> confirmSeeds() { return exp::seedRange(2001, 30); }   // Section 5.2 confirmation stage
 
 struct Outcome { double F; int kStar; std::size_t conv; };
 
@@ -64,7 +65,7 @@ std::string csvJoin(const T&... v) { std::ostringstream os; ((os << v << ','), .
 template <class P>
 void push(Grid<P>& G, const std::string& cols, const P& p) {
     std::string key = cols;
-    std::replace(key.begin(), key.end(), ',', '_');                         // 識別碼（CSV 第一欄）不含逗號
+    std::replace(key.begin(), key.end(), ',', '_');                         // the key (first CSV column) contains no commas
     G.push_back({key, cols, p});
 }
 
@@ -81,14 +82,14 @@ static void progress(std::size_t k, std::size_t n, std::chrono::steady_clock::ti
               << " min  ETA " << el / k * (n - k) / 60 << " min\n" << std::flush;
 }
 
-// ---------------------------------------------------------------- 階段 1：網格篩選（回傳排序後之索引）
+// ---------------------------------------------------------------- Stage 1: grid screening (returns the sorted indices)
 template <class P, class Run>
 std::vector<std::size_t> screen(const std::string& prefix, const std::string& header, const Grid<P>& G, Run run, int threads) {
     const auto seeds = exp::tuningSeeds();
     const std::string runsPath = prefix + "_runs.csv", sumPath = prefix + "_summary.csv", rankPath = prefix + "_ranked.csv";
     const std::string sumHeader = "Key," + header + ",N,Best,Mean,Std,Median,Worst,Mean_kStar,Mean_ConvCall";
 
-    std::map<std::string, std::string> done;                                // 續跑：已完成之組合
+    std::map<std::string, std::string> done;                                // resume: configurations already completed
     { std::ifstream f(sumPath); std::string line; bool h = true;
       while (std::getline(f, line)) { if (h) { h = false; continue; } const auto c = line.find(','); if (c != std::string::npos) done[line.substr(0, c)] = line; } }
     std::vector<std::size_t> todo;
@@ -136,9 +137,9 @@ std::vector<std::size_t> screen(const std::string& prefix, const std::string& he
     for (int t = 0; t < (std::max)(1, threads); ++t) pool.emplace_back(worker);
     for (auto& th : pool) th.join();
 
-    // 排序（由 runs 檔重算各組統計量，沿用原調參程式之排序準則）：
-    //   Mean 高者優先；Mean 相同（差 < 10⁻⁹）時依序比較 失敗次數（F < 371）少、達 BKS 次數多、
-    //   平均收斂評估次數 e^imp 少，最後依候選順序。
+    // Ranking (statistics recomputed from the runs file, using the ranking rule of the original tuning program):
+    //   higher Mean first; for equal Mean (difference < 10⁻⁹) compare fewer failures (F < 371), more BKS hits,
+    //   fewer mean evaluations to convergence e^imp, and finally the candidate order.
     std::set<std::string> keys; for (const auto& c : G) keys.insert(c.key);
     std::map<std::string, std::map<unsigned, std::array<double, 3>>> R;     // key → seed → {F, k⋆, e^imp}
     { std::ifstream f(runsPath); std::string line; bool h = true;
@@ -192,12 +193,12 @@ std::vector<std::size_t> screen(const std::string& prefix, const std::string& he
     return order;
 }
 
-// ---------------------------------------------------------------- 階段 2：前 5 名以 30 個新 seeds 確認
+// ---------------------------------------------------------------- Stage 2: confirm the top 5 with 30 new seeds
 template <class P, class Run>
 void confirm(const std::string& path, const std::string& header, const Grid<P>& G, const std::vector<std::size_t>& order, Run run, int threads) {
     const auto seeds = confirmSeeds();
     const int top = (std::min)((int)order.size(), TOP_CONFIRM);
-    {   // 已存在且內容為目前之前 5 名時不重跑；名次改變時重跑
+    {   // skip if the file exists and contains the current top 5; rerun if the ranking changed
         std::set<std::string> want, have; std::size_t lines = 0;
         for (int r = 0; r < top; ++r) want.insert(G[order[r]].key);
         std::ifstream f(path); std::string l; bool h = true;
@@ -236,7 +237,7 @@ void confirm(const std::string& path, const std::string& header, const Grid<P>& 
 
 template <class R> Outcome outcomeOf(const R& r) { return {r.best_fitness, r.best_dec.kStar, r.best_found_call}; }
 
-// ================================================================ 各方法之候選參數
+// ================================================================ Candidate parameters of each method
 // ---------------------------------------------------------------- GA+DDQN
 static const std::string GD_HEADER = "p_c,p_m,n_T,delta_s,dedupe,p_ls,gamma,alpha,eps0,eps_min,h";
 static std::string gdCols(const gaddqn::Params& p) {
@@ -247,10 +248,10 @@ static Grid<gaddqn::Params> gdStage1a(std::size_t E) {
     for (double pc : {0.5, 0.6, 0.7, 0.8, 0.9, 1.0}) for (double pm : {0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9})
     for (int nT : {2, 3, 4, 5}) for (int ds : {1, 2, 3, 5, 8}) {
         gaddqn::Params p; p.E_max = E;
-        p.p_ls = 1.0; p.gamma = 0.5; p.alpha = 1e-3;                        // 學習參數固定於表 7 之值
+        p.p_ls = 1.0; p.gamma = 0.5; p.alpha = 1e-3;                        // learning parameters fixed at the Table 7 values
         p.eps0 = 0.5; p.eps_min = 0.05; p.h = 100.0;
         p.p_c = pc; p.p_m = pm; p.n_T = nT; p.delta_s = ds;
-        p.dedupe = true;                                                    // 重複解檢查為演算法結構（Step 3），固定啟用
+        p.dedupe = true;                                                    // the duplicate check is part of the algorithm (Step 3), always enabled
         push(G, gdCols(p), p);
     }
     return G;
@@ -277,7 +278,7 @@ static Grid<qlpso::Params> psoStage1a(std::size_t E) {
     for (int K : {3, 5, 10, 15, 20, 25, 30, 40, 60}) for (double x : {0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0})
     for (double ox : {0.0, 0.1, 0.3, 0.5, 0.8}) for (bool dd : {false, true}) {
         qlpso::Params p; p.max_decode_calls = E;
-        p.alpha = 0.01; p.gamma = 0.9; p.epsilon = 0.3;                     // 原文值（Xiao et al., 2025）
+        p.alpha = 0.01; p.gamma = 0.9; p.epsilon = 0.3;                     // original values (Xiao et al., 2025)
         p.K = K; p.exchange_rate = x; p.gbest_ox_rate = ox; p.dedupe_merge = dd;
         push(G, psoCols(p), p);
     }
@@ -339,7 +340,7 @@ static Grid<mboql::Params> mboqlGrid(std::size_t E) {
         p.variant = v; p.k = kx.first; p.x = kx.second; p.m = mm; p.alpha = a; p.gamma = g; p.q0 = q0;
         add(p);
     }
-    for (int mm : {5, 10, 20}) {                                            // 原文設定（Yang et al., 2026）
+    for (int mm : {5, 10, 20}) {                                            // original settings (Yang et al., 2026)
         mboql::Params p1; p1.max_decode_calls = E;
         p1.variant = mboql::QL1; p1.k = 60; p1.x = 40; p1.m = mm; p1.alpha = 0.9; p1.gamma = 0.3; p1.q0 = 1.0;
         add(p1);
@@ -350,7 +351,7 @@ static Grid<mboql::Params> mboqlGrid(std::size_t E) {
 }
 static Outcome mboqlRun(const mboql::Params& p, unsigned s) { return outcomeOf(mboql::runOnce(p, s)); }
 
-// ================================================================ 主程式
+// ================================================================ main
 template <class P>
 void list(const std::string& header, const Grid<P>& G) {
     std::cout << header << '\n';

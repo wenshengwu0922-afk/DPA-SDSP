@@ -1,15 +1,15 @@
 // =============================================================================
-//  apps/run_comparison.cpp — 論文 5.3 節：方法比較（表 10–12、圖 10–11）
+//  apps/run_comparison.cpp — Section 5.3: algorithm comparison (Tables 10–12, Figs. 10–11)
 //
-//  GA+DDQN（表 7 參數）與 QL-PSO、QL-GA、DMACO、MBO-QL（表 8 參數）以相同之 30 個 seeds
-//  各獨立執行 30 次；E_max 依論文表 6：
-//      案例 1  200, 300, 400        案例 2  1,000, 1,500, 2,000        案例 3  10,000, 20,000, 40,000
+//  GA+DDQN (Table 7 parameters) and QL-PSO, QL-GA, DMACO, MBO-QL (Table 8 parameters) are each run 30 times
+//  with the same 30 seeds; E_max as in Table 6:
+//      Case 1  200, 300, 400        Case 2  1,000, 1,500, 2,000        Case 3  10,000, 20,000, 40,000
 //
-//  用法
+//  Usage
 //      run_comparison_case<k> [method=all] [E_max=all] [threads=4]
 //      method ∈ {all, GA_DDQN, QL_PSO, QL_GA, DMACO, MBO_QL}
-//  輸出：results/<案例>/formal_B<E_max>_<method>.csv 與 convergence_curve/（見 experiment.hpp）
-//  統計（Best、Mean、Std、Worst、Friedman 平均排名）：scripts/table_comparison.py
+//  Output: results/<case>/formal_B<E_max>_<method>.csv and convergence_curve/ (see experiment.hpp)
+//  Stats (Best, Mean, Std, Worst, Friedman mean rank): scripts/table_comparison.py
 // =============================================================================
 #include "../src/gaddqn/ga_ddqn.hpp"
 #include "../src/baselines/qlpso.hpp"
@@ -22,7 +22,7 @@
 
 using namespace dpa;
 
-static std::vector<std::size_t> paperBudgets() {                    // 論文表 6
+static std::vector<std::size_t> paperBudgets() {                    // Table 6
 #if DPA_CASE == 1
     return {200, 300, 400};
 #elif DPA_CASE == 2
@@ -35,19 +35,19 @@ static std::vector<std::size_t> paperBudgets() {                    // 論文表
 static void runMethod(const std::string& m, std::size_t Emax, int threads) {
     const auto& seeds = exp::formalSeeds();
     if (m == "GA_DDQN") {
-        gaddqn::Params p; p.E_max = Emax;                              // 表 7
+        gaddqn::Params p; p.E_max = Emax;                              // Table 7
         exp::writeComparison(m, Emax, seeds, exp::runSeeds(seeds, threads, [&](unsigned s) { return gaddqn::run(p, s); }, m));
     } else if (m == "QL_PSO") {
-        qlpso::Params p; p.max_decode_calls = Emax;                    // 表 8
+        qlpso::Params p; p.max_decode_calls = Emax;                    // Table 8
         exp::writeComparison(m, Emax, seeds, exp::runSeeds(seeds, threads, [&](unsigned s) { return qlpso::runOnce(p, s); }, m));
     } else if (m == "QL_GA") {
-        qlga::Params p; p.max_decode_calls = Emax;                     // 表 8
+        qlga::Params p; p.max_decode_calls = Emax;                     // Table 8
         exp::writeComparison(m, Emax, seeds, exp::runSeeds(seeds, threads, [&](unsigned s) { return qlga::runOnce(p, s); }, m));
     } else if (m == "DMACO") {
-        dmaco::Params p; p.max_decode_calls = Emax;                    // 表 8
+        dmaco::Params p; p.max_decode_calls = Emax;                    // Table 8
         exp::writeComparison(m, Emax, seeds, exp::runSeeds(seeds, threads, [&](unsigned s) { return dmaco::runOnce(p, s); }, m));
     } else if (m == "MBO_QL") {
-        mboql::Params p; p.max_decode_calls = Emax;                    // 表 8
+        mboql::Params p; p.max_decode_calls = Emax;                    // Table 8
         exp::writeComparison(m, Emax, seeds, exp::runSeeds(seeds, threads, [&](unsigned s) { return mboql::runOnce(p, s); }, m));
     } else {
         throw std::runtime_error("unknown method " + m);

@@ -1,24 +1,24 @@
 #ifndef DPA_GA_DDQN_HPP
 #define DPA_GA_DDQN_HPP
 // =============================================================================
-//  src/gaddqn/ga_ddqn.hpp — GA+DDQN（論文第 3 節）
+//  src/gaddqn/ga_ddqn.hpp — GA+DDQN (Section 4 of the paper)
 //
-//  論文對應
-//    演算法 2、圖 4         GA+DDQN 流程（本檔 run()）
-//    Step 1  初始化          N_P 條隨機優先排列，逐一以演算法 1 評估
-//    Step 2  繁衍            競賽選擇（n_T）、OX 交配（p_c）、單點插入突變（p_m）；保留 n_e = 1 個菁英
-//    Step 3  重複解檢查      被拆零件集合與適應值皆相同 → 以隨機優先排列取代並重新評估
-//    Step 4  狀態計算        公式 (24)–(27)；標準化公式 (28) 見 ddqn.hpp
-//    Step 5  動作選擇        公式 (29)、(30)；動作 A1（最佳解導引重連）、A2（liaison 子組件延後）
-//    Step 6  局部搜尋與學習  接受準則公式 (31)、獎勵公式 (32)、網路學習公式 (33)–(35)
-//    Step 7  族群更新        Pop ← 菁英 ∪ Off
-//    Step 8  終止判斷        評估次數 e ≥ E_max
-//    Step 9  輸出            S_best^pri、S_best、k⋆_best、F^best
+//  Correspondence with the paper
+//    Algorithm 2, Fig. 4    GA+DDQN procedure (run() in this file)
+//    Step 1  Initialization          N_P random priority lists, each evaluated by Algorithm 1
+//    Step 2  Reproduction            tournament selection (n_T), OX crossover (p_c), single-point insertion mutation (p_m); n_e = 1 elite kept
+//    Step 3  Duplicate check         same removed-component set and same fitness -> replaced by a random priority list and re-evaluated
+//    Step 4  State computation       Eqs. (24)–(27); standardization Eq. (28) in ddqn.hpp
+//    Step 5  Action selection        Eqs. (29), (30); action A1 (best-solution-guided relinking), A2 (liaison subassembly deferral)
+//    Step 6  Local search, learning  acceptance criterion Eq. (31), reward Eq. (32), network learning Eqs. (33)–(35)
+//    Step 7  Population update       Pop <- elite ∪ Off
+//    Step 8  Termination             number of evaluations e >= E_max
+//    Step 9  Output                  S_best^pri, S_best, k⋆_best, F^best
 //
-//  第 5.4 節消融變體（論文表 13）以 Variant 指定，見本檔末之 ablationVariants()。
+//  The ablation variants of Section 5.4 (Table 13) are specified by Variant; see ablationVariants() at the end of this file.
 //
-//  每次呼叫 decode()（演算法 1）即為一次評估 e；評估預算 E_max 用盡時立即停止繁衍與局部搜尋
-//  （Step 8）。亂數產生器為 std::mt19937（seed 即論文所稱之隨機種子）。
+//  Each call of decode() (Algorithm 1) counts as one evaluation e; reproduction and local search stop as soon as the
+//  evaluation budget E_max is used up (Step 8). The random number generator is std::mt19937 (the seed is the random seed in the paper).
 // =============================================================================
 #include "../model/epcp.hpp"
 #include "ddqn.hpp"
@@ -40,73 +40,73 @@ namespace dpa::gaddqn {
 using namespace dpa;
 
 // -----------------------------------------------------------------------------
-//  參數（預設值 = 論文表 7）
+//  Parameters (default values = Table 7)
 // -----------------------------------------------------------------------------
 struct Params {
-    // 固定
-    int    N_P        = 100;      // 族群規模（菁英數 n_e = 1，固定）
-    int    lambda_max = 12;       // A2 子組件大小上限 λ_max
-    double eta        = 0.96;     // 探索率衰減底數 η
-    double xi         = 1e-9;     // 公式 (32) 之 ξ
-    // 調參階段 1a（840 組網格）
-    double p_c     = 0.5;         // 交配率
-    double p_m     = 0.9;         // 突變率
-    int    n_T     = 5;           // 競賽規模
-    int    delta_s = 2;           // 局部交換最大距離 Δ_s（A1、A2 之退化動作）
-    bool   dedupe  = true;        // 重複解檢查（Step 3；演算法結構，固定啟用）
-    // 調參階段 1b（729 組網格：p_ls、γ、α、ε₀、ε_min、h；B、M、C_syn、n_h 固定）
-    double p_ls    = 1.0;         // 局部搜尋機率
-    double gamma   = 0.5;         // 折扣因子 γ
-    double alpha   = 1e-3;        // Adam 學習率 α
-    std::size_t B  = 32;          // mini-batch 大小
-    std::size_t M  = 20000;       // 經驗回放池容量
-    int    C_syn   = 100;         // 目標網路同步間隔
-    int    n_h     = 64;          // 隱藏層神經元數（兩層）
-    double eps0    = 0.5;         // 初始探索率 ε₀
-    double eps_min = 0.05;        // 最低探索率 ε_min
-    double h       = 100.0;       // 探索率衰減速率
-    // 評估預算
+    // fixed
+    int    N_P        = 100;      // population size (number of elites n_e = 1, fixed)
+    int    lambda_max = 12;       // maximum subassembly size λ_max in A2
+    double eta        = 0.96;     // base of the exploration decay η
+    double xi         = 1e-9;     // ξ in Eq. (32)
+    // GA parameters (Stage 1 of the GA+DDQN tuning, Section 5.2)
+    double p_c     = 0.5;         // crossover rate
+    double p_m     = 0.9;         // mutation rate
+    int    n_T     = 5;           // tournament size
+    int    delta_s = 2;           // maximum local swap distance Δ_s (fallback move of A1 and A2)
+    bool   dedupe  = true;        // duplicate check (Step 3; part of the algorithm, always enabled)
+    // DDQN and local search parameters (Stage 2 of the GA+DDQN tuning, L27 orthogonal array)
+    double p_ls    = 1.0;         // local search probability
+    double gamma   = 0.5;         // discount factor γ
+    double alpha   = 1e-3;        // Adam learning rate α
+    std::size_t B  = 32;          // mini-batch size
+    std::size_t M  = 20000;       // replay buffer capacity
+    int    C_syn   = 100;         // target network synchronization interval
+    int    n_h     = 64;          // number of neurons per hidden layer (two layers)
+    double eps0    = 0.5;         // initial exploration rate ε₀
+    double eps_min = 0.05;        // minimum exploration rate ε_min
+    double h       = 100.0;       // exploration decay rate
+    // evaluation budget
     std::size_t E_max = 40000;
 };
 
 // -----------------------------------------------------------------------------
-//  第 5.4 節消融變體（論文表 13）
+//  Ablation variants of Section 5.4 (Table 13)
 // -----------------------------------------------------------------------------
 enum class Control { DDQN, RANDOM, GA_ONLY };
 enum Action { A1 = 0, A2 = 1 };
 
 struct Variant {
-    std::string name;                 // 輸出檔中之變體名稱
+    std::string name;                 // variant name in the output file
     Control ctrl = Control::DDQN;
-    std::vector<int> actions{A1, A2}; // 動作集合 𝒜（網路輸出索引 → 動作）
-    std::vector<double> randWeights;  // Control::RANDOM 時各動作之抽選權重（空 = 均等）
-    bool useS1 = true, useS2 = true, useS3 = true;   // 狀態特徵是否輸入（false → 該維恆為 0）
+    std::vector<int> actions{A1, A2}; // action set 𝒜 (network output index -> action)
+    std::vector<double> randWeights;  // sampling weights of the actions for Control::RANDOM (empty = uniform)
+    bool useS1 = true, useS2 = true, useS3 = true;   // whether each state feature is used (false -> that dimension is always 0)
 };
 
 inline Variant proposed() { return Variant{"GA_DDQN"}; }
 
 // -----------------------------------------------------------------------------
-//  個體與執行結果
+//  Individual and run result
 // -----------------------------------------------------------------------------
 struct Individual {
-    std::vector<int> Spri;            // 零件優先排列 S^pri
-    DecodedSolution dec;              // 演算法 1 之解碼結果
+    std::vector<int> Spri;            // component priority list S^pri
+    DecodedSolution dec;              // decoding result of Algorithm 1
 };
 
 struct RunResult {
     double best_fitness = -std::numeric_limits<double>::infinity();   // F^best
     std::vector<int> best_chromosome;                                  // S_best^pri
-    DecodedSolution best_dec;                                          // S_best、k⋆_best
-    std::vector<double> best_by_nfe;  // 收斂曲線：第 e 次評估後之 F^best（論文圖 10、11）
-    std::size_t decode_calls = 0;     // 評估次數 e
-    std::size_t best_found_call = 0;  // e^imp：最後一次刷新 F^best 時之評估次數
+    DecodedSolution best_dec;                                          // S_best, k⋆_best
+    std::vector<double> best_by_nfe;  // convergence curve: F^best after the e-th evaluation (Figs. 10, 11)
+    std::size_t decode_calls = 0;     // number of evaluations e
+    std::size_t best_found_call = 0;  // e^imp: evaluation at which F^best was last improved
     int generations = 0;
     long long usedA1 = 0, usedA2 = 0, improvedA1 = 0, improvedA2 = 0;
     double time_sec = 0.0;
     unsigned seed = 0;
 };
 
-// 被拆零件集合 Π(S) = {S(1), …, S(k⋆)} 之遮罩（Step 3 比較、A1 使用）
+// Mask of the removed-component set Π(S) = {S(1), …, S(k⋆)} (used by the Step 3 comparison and A1)
 inline std::uint64_t removedSet(const DecodedSolution& d) {
     std::uint64_t m = 0;
     for (int t = 0; t < d.kStar && t < (int)d.seq.size(); ++t) m |= (1ull << (d.seq[t] - 1));
@@ -114,7 +114,7 @@ inline std::uint64_t removedSet(const DecodedSolution& d) {
 }
 
 // -----------------------------------------------------------------------------
-//  Step 2：競賽選擇、OX 交配、單點插入突變
+//  Step 2: tournament selection, OX crossover, single-point insertion mutation
 // -----------------------------------------------------------------------------
 inline int tournamentSelect(const std::vector<Individual>& pop, std::mt19937& g, int nT) {
     std::uniform_int_distribution<int> D(0, static_cast<int>(pop.size()) - 1);
@@ -129,7 +129,7 @@ inline int tournamentSelect(const std::vector<Individual>& pop, std::mt19937& g,
     return best;
 }
 
-// 圖 5(a)：OX-1 選兩切點；OX-2 複製父代 A 之區段；OX-3/OX-4 依父代 B 第二切點後之循環順序填入
+// Fig. 5(a): OX-1 selects two cut points; OX-2 copies the segment of parent A; OX-3/OX-4 fill the rest in the cyclic order of parent B after the second cut point
 inline std::pair<std::vector<int>, std::vector<int>> orderCrossover(const std::vector<int>& p1, const std::vector<int>& p2, std::mt19937& g) {
     const int n = static_cast<int>(p1.size());
     std::uniform_int_distribution<int> D(0, n - 1);
@@ -153,7 +153,7 @@ inline std::pair<std::vector<int>, std::vector<int>> orderCrossover(const std::v
     return {makeChild(p1, p2), makeChild(p2, p1)};
 }
 
-// 圖 5(b)：M-1 隨機選取一個零件與插入點；M-2 移至插入點
+// Fig. 5(b): M-1 randomly selects a component and an insertion point; M-2 moves it to the insertion point
 inline void insertionMutation(std::vector<int>& x, std::mt19937& g) {
     const int n = static_cast<int>(x.size());
     if (n <= 1) return;
@@ -167,9 +167,9 @@ inline void insertionMutation(std::vector<int>& x, std::mt19937& g) {
 }
 
 // -----------------------------------------------------------------------------
-//  Step 5：動作 A1、A2
+//  Step 5: actions A1 and A2
 // -----------------------------------------------------------------------------
-// 局部交換：隨機位置與距離 ≤ Δ_s 之另一位置交換（A1、A2 無法執行時採用）
+// Local swap: swap a random position with another position at distance <= Δ_s (used when A1 or A2 cannot be applied)
 inline std::vector<int> localSwap(const std::vector<int>& x, int delta_s, std::mt19937& g) {
     std::vector<int> y = x;
     const int n = static_cast<int>(y.size());
@@ -186,7 +186,7 @@ inline std::vector<int> localSwap(const std::vector<int>& x, int delta_s, std::m
     return y;
 }
 
-// 將選定零件依其於 S^pri 之原順序整組移至尾端（A1-3、A2-4）
+// Move the selected components as a block to the end, keeping their original order in S^pri (A1-3, A2-4)
 inline std::vector<int> moveToTail(const std::vector<int>& Spri, const std::vector<char>& sel) {
     std::vector<int> head, tail;
     head.reserve(Spri.size());
@@ -195,7 +195,7 @@ inline std::vector<int> moveToTail(const std::vector<int>& Spri, const std::vect
     return head;
 }
 
-// 公式 (25)：多拆零件集合 ℛ(S) = (Π(S) \ Π(S_best)) \ H
+// Eq. (25): set of extra removed components ℛ(S) = (Π(S) \ Π(S_best)) \ H
 inline std::vector<char> extraRemovedSet(const Individual& x, const Individual* best) {
     std::vector<char> sel(NP + 1, 0);
     if (!best || !best->dec.valid || !x.dec.valid) return sel;
@@ -207,18 +207,18 @@ inline std::vector<char> extraRemovedSet(const Individual& x, const Individual* 
     return sel;
 }
 
-// A1 最佳解導引重連（圖 6）：A1-1 取已儲存之解碼結果；A1-2 找出 ℛ(S)；A1-3 ℛ(S) 移至尾端。
-// ℛ(S) = ∅ 時改為局部交換。
+// A1 best-solution-guided relinking (Fig. 6): A1-1 take the stored decoding result; A1-2 find ℛ(S); A1-3 move ℛ(S) to the end.
+// If ℛ(S) = ∅, a local swap is used instead.
 inline std::vector<int> actionA1(const Individual& x, const Individual* best, int delta_s, std::mt19937& g) {
     const auto sel = extraRemovedSet(x, best);
     if (std::count(sel.begin(), sel.end(), 1) == 0) return localSwap(x.Spri, delta_s, g);
     return moveToTail(x.Spri, sel);
 }
 
-// A2 liaison 子組件延後（圖 7）：
-//   A2-1 候選 = Π(S) 中之非危害性零件；A2-2 隨機起始零件 root，λ ~ U{2, …, min(λ_max, 候選數)}；
-//   A2-3 自子組件 W 隨機選一零件，依原始 liaison 加入一個相連之候選零件，直到 |W| = λ 或無可加入者；
-//   A2-4 W 依原順序整批移至尾端。候選零件少於 2 個時改為局部交換。
+// A2 liaison subassembly deferral (Fig. 7):
+//   A2-1 candidates = non-hazardous components in Π(S); A2-2 random start component root, λ ~ U{2, …, min(λ_max, number of candidates)};
+//   A2-3 pick a random component of the subassembly W and add one candidate connected to it by an original liaison, until |W| = λ or none can be added;
+//   A2-4 move W as a block to the end in its original order. If fewer than 2 candidates exist, a local swap is used instead.
 inline std::vector<int> actionA2(const Individual& x, int lambda_max, int delta_s, std::mt19937& g) {
     if (!x.dec.valid) return localSwap(x.Spri, delta_s, g);
     std::vector<char> isCand(NP + 1, 0);
@@ -228,7 +228,7 @@ inline std::vector<int> actionA2(const Individual& x, int lambda_max, int delta_
         if (PART[i-1].Haz == 0) { isCand[i] = 1; cand.push_back(i); }
     }
     if (cand.size() < 2) return localSwap(x.Spri, delta_s, g);
-    std::vector<std::vector<int>> adj(NP + 1);                           // 原始 liaison 關係（限候選零件）
+    std::vector<std::vector<int>> adj(NP + 1);                           // original liaison relations (restricted to candidates)
     for (int l = 1; l <= NL; ++l) {
         const int a = LIA[l-1].e1, b = LIA[l-1].e2;
         if (a >= 1 && a <= NP && b >= 1 && b <= NP && a != b && isCand[a] && isCand[b]) {
@@ -249,7 +249,7 @@ inline std::vector<int> actionA2(const Individual& x, int lambda_max, int delta_
         const int u = W[k];
         std::vector<int> nb;
         for (int v : adj[u]) if (!inW[v]) nb.push_back(v);
-        if (nb.empty()) { W.erase(W.begin() + k); continue; }            // 此零件已無可加入之相鄰候選
+        if (nb.empty()) { W.erase(W.begin() + k); continue; }            // this component has no remaining adjacent candidate
         std::uniform_int_distribution<std::size_t> Dn(0, nb.size() - 1);
         const int v = nb[Dn(g)];
         inW[v] = 1; W.push_back(v); ++size;
@@ -258,7 +258,7 @@ inline std::vector<int> actionA2(const Individual& x, int lambda_max, int delta_
 }
 
 // -----------------------------------------------------------------------------
-//  Step 4：狀態向量 s = [s₁, s₂, s₃]（公式 (24)–(27)）
+//  Step 4: state vector s = [s₁, s₂, s₃] (Eqs. (24)–(27))
 // -----------------------------------------------------------------------------
 inline double clip01(double x) { return (std::max)(0.0, (std::min)(1.0, x)); }
 
@@ -266,7 +266,7 @@ inline StateVec stateOf(const Individual& x, const Individual& best, std::size_t
                         std::size_t Emax, const Variant& v) {
     StateVec s{};
     s.fill(0.0f);
-    if (v.useS1) {                                                       // 公式 (25)：多拆比例
+    if (v.useS1) {                                                       // Eq. (25): extra removal ratio
         double s1 = 0.0;
         if (best.dec.valid && x.dec.valid && x.dec.kStar > 0) {
             const auto R = extraRemovedSet(x, &best);
@@ -274,15 +274,15 @@ inline StateVec stateOf(const Individual& x, const Individual& best, std::size_t
         }
         s[0] = static_cast<float>(s1);
     }
-    if (v.useS2)                                                         // 公式 (26)：終止點差
+    if (v.useS2)                                                         // Eq. (26): stopping-point difference
         s[1] = (float)clip01(0.5 + (double)(x.dec.kStar - best.dec.kStar) / (2.0 * NP));
-    if (v.useS3)                                                         // 公式 (27)：搜尋停滯程度
+    if (v.useS3)                                                         // Eq. (27): search stagnation
         s[2] = (float)clip01((std::min)(1.0, static_cast<double>(e - eImp) / Emax));
     return s;
 }
 
 // =============================================================================
-//  演算法 2：GA+DDQN 一次獨立執行
+//  Algorithm 2: one independent run of GA+DDQN
 // =============================================================================
 inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed()) {
     const auto tic = std::chrono::high_resolution_clock::now();
@@ -292,7 +292,7 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
     const bool useDDQN = (v.ctrl == Control::DDQN);
     const int nA = static_cast<int>(v.actions.size());
 
-    // Step 1：初始化線上 Q 網路、目標 Q 網路與經驗回放池
+    // Step 1: initialize the online Q network, the target Q network, and the replay buffer
     std::unique_ptr<DDQNAgent> ddqn;
     if (useDDQN) {
         std::lock_guard<std::mutex> lk(torchSeedMutex());
@@ -303,9 +303,9 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
     RunResult r;
     r.seed = seed;
     r.best_by_nfe.reserve(Emax);
-    std::size_t e = 0;                                                   // 評估次數
+    std::size_t e = 0;                                                   // number of evaluations
     double traceBest = -std::numeric_limits<double>::infinity();
-    auto evaluate = [&](const std::vector<int>& Spri) {                  // 演算法 1，e ← e + 1
+    auto evaluate = [&](const std::vector<int>& Spri) {                  // Algorithm 1, e <- e + 1
         ++e;
         Individual x;
         x.Spri = Spri;
@@ -317,14 +317,14 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
     auto budgetLeft = [&] { return e < Emax; };
     auto rho = [&] { return (std::min)(1.0, static_cast<double>(e) / Emax); };   // ρ = e / E_max
 
-    Individual best;                                                     // S_best^pri 及其解碼結果
+    Individual best;                                                     // S_best^pri and its decoding result
     double Fbest = -std::numeric_limits<double>::infinity();             // F^best
     std::size_t eImp = 0;                                                // e^imp
     auto updateBest = [&](const Individual& x) {
         if (x.dec.F > Fbest) { Fbest = x.dec.F; best = x; eImp = e; r.best_found_call = e; }
     };
 
-    // Step 1：N_P 條隨機優先排列，逐一評估
+    // Step 1: N_P random priority lists, each evaluated
     std::vector<int> base(NP);
     std::iota(base.begin(), base.end(), 1);
     std::vector<Individual> pop;
@@ -340,12 +340,12 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
     if (static_cast<int>(pop.size()) != p.N_P) throw std::runtime_error("initial population cannot be generated within budget");
 
     int gen = 0;
-    while (budgetLeft()) {                                               // 演算法 2 第 3 行
+    while (budgetLeft()) {                                               // Algorithm 2, line 3
         ++gen;
-        // 公式 (30)：ε = max{ε_min, ε₀ η^{hρ}}（每代開始依目前之 ρ 計算）
+        // Eq. (30): ε = max{ε_min, ε₀ η^{hρ}} (computed from the current ρ at the start of each generation)
         const double epsilon = (std::max)(p.eps_min, p.eps0 * std::pow(p.eta, p.h * rho()));
 
-        // Step 2 / Step 7：保留 n_e = 1 個菁英
+        // Step 2 / Step 7: keep n_e = 1 elite
         Individual elite = *std::max_element(pop.begin(), pop.end(),
             [](const Individual& a, const Individual& b) { return a.dec.F < b.dec.F; });
 
@@ -354,7 +354,7 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
         off.reserve(p.N_P - 1);
         states.reserve(p.N_P - 1);
 
-        // Step 3：本代已產生之個體（含菁英）之 (Π(S), F)
+        // Step 3: (Π(S), F) of the individuals generated in this generation (including the elite)
         std::vector<std::pair<std::uint64_t, double>> seen;
         if (p.dedupe) seen.push_back({removedSet(elite.dec), elite.dec.F});
         auto isDuplicate = [&](const Individual& c) {
@@ -363,7 +363,7 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
             return false;
         };
 
-        // Step 2–4：繁衍、重複解檢查、狀態計算（演算法 2 第 5–15 行）
+        // Steps 2–4: reproduction, duplicate check, state computation (Algorithm 2, lines 5–15)
         while (static_cast<int>(off.size()) < p.N_P - 1 && budgetLeft()) {
             const int ia = tournamentSelect(pop, g, p.n_T);
             const int ib = tournamentSelect(pop, g, p.n_T);
@@ -395,11 +395,11 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
             }
         }
 
-        // Step 5–6：動作選擇、局部搜尋與學習（演算法 2 第 16–25 行）
+        // Steps 5–6: action selection, local search, and learning (Algorithm 2, lines 16–25)
         if (v.ctrl != Control::GA_ONLY) {
             std::vector<int> act(off.size(), 0);
             if (useDDQN) {
-                act = ddqn->selectActions(states, epsilon, g);           // 公式 (29)
+                act = ddqn->selectActions(states, epsilon, g);           // Eq. (29)
             } else if (!v.randWeights.empty()) {
                 std::discrete_distribution<int> D(v.randWeights.begin(), v.randWeights.end());
                 for (auto& a : act) a = D(g);
@@ -412,8 +412,8 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
                 if (!budgetLeft()) break;
                 if (p.p_ls < 1.0 && U(g) >= p.p_ls) continue;
                 Individual& x = off[i];
-                const int j = act[i];                                    // 網路輸出索引
-                const int a = v.actions[j];                              // A1 或 A2
+                const int j = act[i];                                    // network output index
+                const int a = v.actions[j];                              // A1 or A2
                 const double Fx = x.dec.F;
 
                 Individual cand = evaluate(a == A1 ? actionA1(x, &best, p.delta_s, g)
@@ -421,11 +421,11 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
                 double reward = 0.0;
                 bool improved = false;
                 if (cand.dec.valid) {
-                    reward = (cand.dec.F - Fx) / (std::fabs(Fx) + p.xi); // 公式 (32)
+                    reward = (cand.dec.F - Fx) / (std::fabs(Fx) + p.xi); // Eq. (32)
                     if (reward < 0.0) reward = 0.0;
                     improved = (cand.dec.F > Fx);
                     updateBest(cand);
-                    if (improved) x = std::move(cand);                   // 公式 (31)
+                    if (improved) x = std::move(cand);                   // Eq. (31)
                 }
                 (a == A1 ? r.usedA1 : r.usedA2)++;
                 if (improved) (a == A1 ? r.improvedA1 : r.improvedA2)++;
@@ -438,7 +438,7 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
             }
         }
 
-        // Step 7：Pop ← 菁英 ∪ Off
+        // Step 7: Pop <- elite ∪ Off
         std::vector<Individual> next;
         next.reserve(p.N_P);
         next.push_back(std::move(elite));
@@ -446,7 +446,7 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
         pop = std::move(next);
     }
 
-    // Step 9：輸出
+    // Step 9: output
     r.best_fitness = Fbest;
     r.best_chromosome = best.Spri;
     r.best_dec = best.dec;
@@ -457,21 +457,21 @@ inline RunResult run(const Params& p, unsigned seed, const Variant& v = proposed
 }
 
 // -----------------------------------------------------------------------------
-//  論文表 13 之消融變體（第 5.4 節）
+//  Ablation variants of Table 13 (Section 5.4)
 // -----------------------------------------------------------------------------
 inline std::vector<Variant> ablationVariants() {
     std::vector<Variant> V;
-    // 組件組
-    V.push_back(proposed());                                                          // GA+DDQN：DDQN 選擇 𝒜 = {A1, A2}
-    { Variant x{"NO_STATE"};  x.useS1 = x.useS2 = x.useS3 = false; V.push_back(x); }  // 無狀態：s̃ ≡ 0
-    { Variant x{"RANDOM_50"}; x.ctrl = Control::RANDOM; x.randWeights = {0.5, 0.5}; V.push_back(x); }  // 隨機選擇
-    { Variant x{"ONLY_A2"};   x.ctrl = Control::RANDOM; x.actions = {A2}; V.push_back(x); }            // 僅 A2：𝒜 = {A2}
-    { Variant x{"ONLY_A1"};   x.ctrl = Control::RANDOM; x.actions = {A1}; V.push_back(x); }            // 僅 A1：𝒜 = {A1}
-    { Variant x{"GA_ONLY"};   x.ctrl = Control::GA_ONLY; V.push_back(x); }                             // GA 骨架：不執行局部搜尋（p_ls = 0）
-    // 狀態組
-    { Variant x{"DROP_S3"};   x.useS3 = false; V.push_back(x); }                      // 移除 s₃：s = [s₁, s₂]
-    { Variant x{"DROP_S1"};   x.useS1 = false; V.push_back(x); }                      // 移除 s₁：s = [s₂, s₃]
-    { Variant x{"DROP_S2"};   x.useS2 = false; V.push_back(x); }                      // 移除 s₂：s = [s₁, s₃]
+    // component group
+    V.push_back(proposed());                                                          // GA+DDQN: DDQN selects from 𝒜 = {A1, A2}
+    { Variant x{"NO_STATE"};  x.useS1 = x.useS2 = x.useS3 = false; V.push_back(x); }  // no state: s̃ ≡ 0
+    { Variant x{"RANDOM_50"}; x.ctrl = Control::RANDOM; x.randWeights = {0.5, 0.5}; V.push_back(x); }  // random selection
+    { Variant x{"ONLY_A2"};   x.ctrl = Control::RANDOM; x.actions = {A2}; V.push_back(x); }            // A2 only: 𝒜 = {A2}
+    { Variant x{"ONLY_A1"};   x.ctrl = Control::RANDOM; x.actions = {A1}; V.push_back(x); }            // A1 only: 𝒜 = {A1}
+    { Variant x{"GA_ONLY"};   x.ctrl = Control::GA_ONLY; V.push_back(x); }                             // GA backbone: no local search (p_ls = 0)
+    // state group
+    { Variant x{"DROP_S3"};   x.useS3 = false; V.push_back(x); }                      // drop s₃: s = [s₁, s₂]
+    { Variant x{"DROP_S1"};   x.useS1 = false; V.push_back(x); }                      // drop s₁: s = [s₂, s₃]
+    { Variant x{"DROP_S2"};   x.useS2 = false; V.push_back(x); }                      // drop s₂: s = [s₁, s₃]
     return V;
 }
 

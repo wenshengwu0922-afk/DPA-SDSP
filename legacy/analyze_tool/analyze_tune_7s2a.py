@@ -18,8 +18,8 @@ Phase 2 (L27 orthogonal array, 10 seeds per row)
     * Taguchi S/N (larger-the-better on F) main-effects table and plot
     * Tukey HSD for significant factors
 Both phases
-    * ranked.csv  (Rank 1 first; same columns as the old grid ranked files, so the
-      Phase-2 loader and the ablation exe can read Rank 1 directly)
+    * ranked.csv  (Rank 1 first; "deskfan_tune_7s2a.exe p2" reads Rank 1 of the
+      Phase-1 file directly)
       order: Mean desc, FailLT371 asc, T2Hits desc, MeanConvCall asc
     * report.md   (all tables in one file)
 """
