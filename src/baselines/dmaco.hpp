@@ -5,7 +5,7 @@
 //  論文 4 節基準方法 [14]（Chao et al., J. Clean. Prod. 2025）；參數見論文表 8
 //  論文表 8 之參數：α = 2.0、β = 1.5、局部蒸發 ρ = 0.05、全域蒸發 γ = 0.5、ω = 10、門檻 r1 0.2→0、r2 1.0→0.5、r3 0.8；螞蟻數 100
 //  所有基準方法與 GA+DDQN 共用同一 EPCP 解碼與終止點掃描（src/model/epcp.hpp，演算法 1），
-//  每次解碼計為一次評估；評估次數達 E_max 即停止（論文第 3 節、4.3 節）。
+//  每次解碼計為一次評估；評估次數達 E_max 即停止（論文第 3 節、5.3 節）。
 //  以下為原實作之改編說明（論文 4 節「adapted」所指之內容）：
 //  Reference: Chao B., Zhang C., Guo H. et al. (2025), Modeling and optimization of
 //  destructive disassembly line balancing problem considering multiple failures,

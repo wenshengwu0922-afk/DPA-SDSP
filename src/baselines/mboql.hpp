@@ -5,7 +5,7 @@
 //  論文 4 節基準方法 [16]（Yang et al., IEEE T-ASE 2026）；參數見論文表 8
 //  論文表 8 之參數：QL1、k = 5、x = 3、m = 20、α = 0.9、γ = 0.1、q0 = 1；N = 100
 //  所有基準方法與 GA+DDQN 共用同一 EPCP 解碼與終止點掃描（src/model/epcp.hpp，演算法 1），
-//  每次解碼計為一次評估；評估次數達 E_max 即停止（論文第 3 節、4.3 節）。
+//  每次解碼計為一次評估；評估次數達 E_max 即停止（論文第 3 節、5.3 節）。
 //  以下為原實作之改編說明（論文 4 節「adapted」所指之內容）：
 //  原文："Adaptive Neighborhood Selection With Q-Learning for Multi-Objective DLBP
 //  Considering Noise Pollution"（MOMBO_QL1 / MOMBO_QL2），本研究改編為單目標
