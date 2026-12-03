@@ -1,7 +1,7 @@
 #ifndef DPA_DDQN_HPP
 #define DPA_DDQN_HPP
 // =============================================================================
-//  src/gaddqn/ddqn.hpp — DDQN 動作選擇器（論文第 3.2 節 Step 4–6）
+//  src/gaddqn/ddqn.hpp — DDQN 動作選擇器（論文第 4.2 節 Step 4–6）
 //
 //  論文對應
 //    公式 (28)      狀態線上標準化 s̃_q = min{5, max[−5, (s_q − μ̂_q)/σ̂_q]}
