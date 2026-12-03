@@ -2,12 +2,12 @@ cmake_minimum_required(VERSION 3.18 FATAL_ERROR)
 project(DPA_SDSP_GA_DDQN LANGUAGES CXX)
 
 # -----------------------------------------------------------------------------
-#  DPA-SDSP / GA+DDQN — 論文第 4 章實驗程式
+#  DPA-SDSP / GA+DDQN — 論文第 5 章實驗程式
 #  每支程式依案例各建一個執行檔（以 DPA_CASE 指定，見 data/case_select.hpp）：
-#    run_comparison_case1/2/3        4.3 節 方法比較（表 10–12、圖 10–11）
-#    run_ablation_case3              4.4 節 消融分析（表 13、圖 12）
-#    run_problem_analysis_case3      4.5 節 問題特性分析（表 14–15、圖 13）
-#    run_tuning_case3                4.2 節 五個方法之參數調整（表 7、表 8）
+#    run_comparison_case1/2/3        5.3 節 方法比較（表 10–12、圖 10–11）
+#    run_ablation_case3              5.4 節 消融分析（表 13、圖 12）
+#    run_problem_analysis_case3      5.5 節 問題特性分析（表 14–15、圖 13）
+#    run_tuning_case3                5.2 節 五個方法之參數調整（表 7、表 8）
 #    verify_decoder_case1/2/3        解碼器驗證（案例 1 列舉 BKS）
 #  論文結果以 MSVC（Visual Studio 2022，Release）+ LibTorch 編譯取得。
 # -----------------------------------------------------------------------------
